@@ -5,7 +5,7 @@
 import type { Kit } from '../platform/kit/types';
 
 export type SoundName =
-  | 'jump' | 'land' | 'vault' | 'step' | 'zip' | 'crack' | 'shatter' | 'pickup' | 'deliver'
+  | 'jump' | 'land' | 'vault' | 'step' | 'glassstep' | 'zip' | 'crack' | 'shatter' | 'pickup' | 'deliver'
   | 'steal' | 'spotted' | 'zap' | 'lost' | 'siren' | 'fall' | 'win' | 'lose' | 'thunder' | 'tick' | 'sprint'
   | 'flare' | 'ignite' | 'lure' | 'dazzle' | 'flow' | 'cache' | 'hunt' | 'shove' | 'empty';
 
@@ -187,6 +187,11 @@ export function createSound(kit: Kit): Sound {
       case 'jump': burst(t, 0.15, 'bandpass', 900, 0.25, master, 1.5); note(220, t, 0.12, 'sine', 0.08, master); break;
       case 'land': burst(t, 0.18, 'lowpass', 500, 0.5, master); burst(t, 0.08, 'highpass', 3000, 0.1, master); break;
       case 'step': burst(t, 0.06, 'bandpass', 1200 + Math.random() * 600, 0.09, master, 2); break;
+      case 'glassstep':
+        // Wet glass: a thin ring over the splash, so the player hears where they stand.
+        burst(t, 0.05, 'bandpass', 1500 + Math.random() * 500, 0.07, master, 2);
+        note(3100 + Math.random() * 900, t, 0.09, 'sine', 0.025, master);
+        break;
       case 'vault': burst(t, 0.2, 'bandpass', 600, 0.35, master, 1); note(330, t, 0.15, 'triangle', 0.08, master); break;
       case 'sprint': burst(t, 0.3, 'bandpass', 1400, 0.12, master, 0.8); break;
       case 'zip': note(1400, t, 0.15, 'square', 0.05, master); burst(t, 0.25, 'highpass', 4000, 0.2, master); break;

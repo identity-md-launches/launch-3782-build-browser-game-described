@@ -122,6 +122,7 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 140;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.04;
+  sun.shadow.radius = high ? 2.5 : 1.5;
   scene.add(sun);
   scene.add(sun.target);
 
@@ -319,7 +320,8 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
     else { sign.position.set(roof.x - roof.hw - 0.05, y, roof.z); sign.rotation.y = -Math.PI / 2; }
     sign.name = 'sign';
     buildings.add(sign);
-    if (neonLights.length < (low ? 3 : 7) && rng() < 0.7) {
+    // Each lit sign costs every lit pixel a light, so the count follows the quality setting.
+    if (neonLights.length < (low ? 3 : high ? 7 : 5) && rng() < 0.7) {
       const light = new THREE.PointLight(new THREE.Color(color), 30, 16, 2);
       const out = new THREE.Vector3(0, 0, 1.4).applyEuler(sign.rotation);
       light.position.copy(sign.position).add(out);

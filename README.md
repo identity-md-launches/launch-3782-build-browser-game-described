@@ -123,6 +123,7 @@ writeFileSync(file, html);
 | `drones.ts` | Patrol drones, searchlights, detection, lock-on, stun bolts, flare lures, hunt orders, near misses |
 | `rival.ts` | The rival courier's movement and leaps |
 | `marks.ts` | Parcel and drop-beacon markers |
+| `grade.ts` | The final colour grade pass: split tone, lens vignette, edge fringe, film grain, hurt desaturation |
 | `audio.ts` | Generated sound: rain bed, adaptive synth score, drone hum, zip whine, effects, siren, flare, flow chimes |
 | `overlay.ts`, `hudroom.ts` | Compass, target markers, flow words, edge glows and the glass-crack ring on the HUD canvas, placed from `kit.hud.layout()` |
 | `particles.ts`, `textures.ts` | Shared point-particle pool, RNG and noise helpers |
@@ -133,61 +134,75 @@ downloaded.
 
 ## Validation record
 
-Stage 2 (depth), recorded on 2026-12-18 against the final source and the committed `dist/`.
+Stage 3 (finish), recorded on 2026-12-18 against the final source and the committed `dist/`.
+Stage 1 and 2 records are in Git history; their checks were run again here where listed.
+
+### What stage 3 changed
+
+- **Look:** a colour grade pass after the output pass (`src/game/grade.ts`): teal shadows, amber
+  highlights, lens vignette, slight edge fringe and film grain. A hit drains the colour. Shadows use
+  PCF filtering with a radius by quality. three 0.187 removed `PCFSoftShadowMap`, and the browser
+  test caught the console warning it caused.
+- **Effects on every event:** water splashes at each footfall (more at a sprint), at take-off and at
+  the vault edge. These join the existing landing, zap, steal, pickup, delivery, flare, cache,
+  shatter, shove and flow effects.
+- **Sound:** steps on skylight glass now ring (`glassstep`), so you hear when you are on glass.
+  The rain bed, adaptive score, drone hum, zip whine and the other event sounds are unchanged.
+- **Reduced motion and quality, read live:** with reduced motion there is no camera shake at all
+  (it was 25% before). Lightning flashes drop to 20%, grain holds still and hits do not fringe.
+  Neon point lights are 3 / 5 / 7 by quality (5 on medium, down from 7) to hold the frame rate.
 
 ### Commands and results
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Typecheck | `npx tsc --noEmit -p .` | Passed, exit 0 |
-| Production build | `npm run build`, then the stamp step | Passed. `dist/index.html`, `dist/assets/index-*.js` (801 kB, 221 kB gzip), `dist/assets/index-*.css` |
-| Source rules scan | `grep` for page globals, banned member names, `any`, `as unknown`, `as never`, type guards, `declare`, `Object.keys/values/entries/assign`, `for-in`, spread, `destination`, `JSON.parse`, imports | No game-code hits. `top` matches are local variables and comments. `constructor` matches are class constructor declarations, as in stage 1. Imports are `three`, `three/addons/postprocessing`, `three/addons/environments`, own files and kit types |
-| Logic simulation | Scratch harness (`test/scratch/sim.mjs`, not delivered). It bundles `src/game` with esbuild and runs `setup`, `start`, `update` and `snapshot` under a stub kit in Node. A scripted courier walks straight to each target at 5 m/s (good) or 5.75 m/s (very good), stops 5 s at each avenue crossing for the zip-line, throws flares when a beam is near or the rival leads, and shoves her | Passed, no exceptions. Progress never dropped and every stat stayed finite (details below) |
-| Browser test | Scratch Playwright script (`test/scratch/play.mjs`) against the served `dist/` at 390×844 and 1280×720, in headless Chromium with SwiftShader. It runs with system libraries unpacked from Ubuntu packages into a temp folder | Passed: no page errors, console errors or failed requests, and no horizontal overflow. Title, description, favicon, `og:title` and `og:image` are present. Easy gives a 2:10 curfew and 3 flares. Pressing G dropped Flares from 3/3 to 2/3. Escape pauses. HUD shows objective, Vitals, Stamina, Flow, Curfew, Parcels, Flares and Score |
-| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (with the same Playwright) | **Did not complete.** The `render` check failed: `page.screenshot: Timeout 30000ms exceeded`. The software-rendered WebGL loop is too slow for its 30 s screenshot. No other check was measured |
+| Install | `npm ci` | Passed |
+| Typecheck | `npx tsc --noEmit -p .` | Passed, no errors |
+| Production build | `npm run build`, then the stamp step | Passed: `dist/index.html`, `dist/assets/index-*.js` (803 kB, 222 kB gzip), `dist/assets/index-*.css`. Asset URLs are relative (`./assets/...`) |
+| Source rules scan | `grep` over `src/game/*.ts` for page globals, banned member names, `any`, `as unknown`, `as never`, type guards, `declare`, `Object.keys/values/entries/assign`, `for-in`, spread, `JSON.parse`, `destination`, `kit.owns`, `resume`, `preview` | No hits. Imports are `three`, `three/addons/postprocessing` (EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass), `three/addons/environments`, own files and kit types. `items.json` is `{ "items": [] }` |
+| Browser play test | Scratch Playwright script (not delivered) serving `dist/` to headless Chromium with SwiftShader WebGL. Wide is played with the keyboard (W, Space, G). Upright and short are played with touch (Play, then a drag on the move side) | Passed at 1280×720, 390×844 and 844×390: no page errors, no failed requests, no horizontal overflow, `og:image` present. After the shadow fix the console is clean. Play started on each input. The HUD showed objective, Vitals, Stamina, Flow, Curfew, Parcels, Flares and Score. On the keyboard, G threw a flare (Flares 2/3 to 1/3) and the red burn shows in the screenshot |
+| HUD placement | Screenshots and the kit's measured rectangles at the three sizes | Compass, markers and distance labels stay inside the free area at all three sizes. Nothing overlaps the objective, meters, counters, touch buttons or pause button, and nothing is cut off |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` with `IMD_PLAYWRIGHT` set | **Did not complete.** `render` failed with `page.screenshot: Timeout 30000ms exceeded`: on software WebGL the game draws 0.4–0.9 frames a second, too slow for the probe's 30 s screenshot. No other check was measured |
 
-Simulation results (3 runs each for the scripted good and very good courier):
+### Limitations
 
-- **Normal:** won 5 of 6 in 2:36–3:52 with 1:48–3:07 of curfew left. The lost run died to stuns:
-  the script never dodges a beam. An idle player lost in 105 s (curfew).
-- **Easy:** won 6 of 6 in 2:02–3:15 with 3:39–5:21 left. Idle lost in 130 s.
-- **Hard:** won 1 of 6. The others died to drone stuns at 2:23–3:53. Idle lost in 36 s.
-- Each run used the new mechanics: 5–9 flares thrown, 2–17 drones lured, and steals often taken
-  back (up to 6 in a run). Flow peaked at x3.
-- The scripted courier moves in a straight line over every roof, with no climbing, missed jumps or
-  route finding. A real player is slower, so real runs on Normal should land in the 3–8 minute
-  range with less curfew to spare. This is an estimate: no human play test was run.
+- **Frame rate not measured on a GPU.** This machine has only software WebGL (SwiftShader), which
+  draws 0.1–0.9 frames a second at these sizes. The 30 fps target on a mid-range laptop is
+  supported by design, not measured. Cost is bounded by quality: shadow map 1024–2048, 3–7 neon
+  lights, 2–3 drone spotlights, bloom and grade off on low. The kit also has its own pixel budget
+  and lowers resolution when frames run slow.
+- **Triangle count estimated from source, not counted in a renderer.** The scene has 64
+  detailed rooftops with props, an instanced skyline, traffic, lamps and 2.5k–9k rain streaks, so
+  it is well over several thousand triangles.
+- **No human play test.** "Play it start to finish on each input" was done by script: each input
+  starts a run, moves the courier and uses an action. A full six-parcel run was not completed in
+  the browser at under one frame a second. The stage 2 logic simulation covers full runs.
+- **No controller test.** Controller input is kit-owned. The game only reads `InputState`, the same
+  path that keyboard and touch use.
+- Audio was checked by source review only. Every sound goes to `kit.audio.out`. No audio output
+  could be heard on this machine.
 
 ### Better Interface review (pinned guide, six domains)
 
-Scope: the game's own surfaces in `src/game`. That is the HUD canvas overlay, the HUD text it feeds
-to the kit, the title, option and end text, and the theme colours. Plus the export's `index.html`
-head. The kit's screens, buttons and CSS (`src/platform/**`) are platform-owned and read-only.
+Scope: the game's own surfaces in `src/game`. That is the HUD canvas overlay, the text it hands the
+kit, the title, tagline, briefing, option labels, theme colours and the post-processing look, plus
+the export's `index.html` head. The kit's screens, buttons and CSS (`src/platform/**`) are
+platform-owned and read-only.
 
-| Domain | Coverage | Notes |
+| Domain | Coverage | Findings and result |
 | --- | --- | --- |
-| Accessibility | Source, plus two screenshots | Input, focus and buttons are kit-owned. New effects respect `kit.reducedMotion`: flow words do not rise and the edge glows are off. Hunted and full-flow states are not shown by colour alone: each also has a notice, a sound and a HUD change (objective text, Flow meter) |
-| Layout | Rendered at 390 and 1280 | No horizontal overflow. Flow words are drawn only inside the marker field computed from `kit.hud.layout()`. Rendered check at 320 not performed |
-| Writing | Checked | Action labels are verbs (Jump, Sprint, Zip, Shove, Flare). Hints name the device's real control (`WORDS` in `index.ts`). The objective always names the next step and the parcel count |
-| Typography | Checked | The game adds one canvas size (15px bold, flow words) to the 12px canvas labels. The kit's tracked uppercase is platform-owned |
-| Colors | Computed, not measured | New hues: flare red, lure purple `#c070ff`, flow cyan. Flow words have a dark offset shadow for legibility over the 3D view. HUD contrast over the scene is not measured |
-| UI | Screenshots inspected | Title at 390 shows the name, briefing, difficulty and Play on the first screen. In play the HUD, flare canister marker and pickup marker are visible |
-
-Findings:
-
-- **HIGH (fixed):** with three difficulty choices, the kit's segmented control clipped "Hard" at
-  390 wide (seen in the 390 screenshot). Fixed by the shorter labels Normal / Easy / Hard
-  (`src/game/index.ts`, `gameDefinition.options`). The option ids are unchanged. The re-rendered
-  390 screenshot shows all three.
-- **MEDIUM (fixed, carried from stage 1):** share metadata is stamped into `dist/index.html`.
-- **LOW (platform, not fixed):** the kit's tracked uppercase labels and type sizes
-  (`src/platform/shell.css`) are read-only.
+| Accessibility | Source, plus screenshots at three sizes | **Fixed:** `src/game/index.ts:94` (was a fixed `motion` factor) set shake to 25% under reduced motion, but the setting asks for none. It is now 0, read live, so a mid-run change applies. The grade's grain and hurt fringe also respect it (`src/game/grade.ts:67`). Hunted and flow states still use a notice, a sound and a HUD change as well as colour |
+| Layout | Rendered at 1280×720, 390×844, 844×390 | No overflow, and no overlap with kit pieces (measured rectangles above). At 844×390 the compass sits in the top-row gap between the objective (ends x=365) and the counters (start x=566). Not rendered at 320 or 1440 |
+| Writing | Checked | Title "Rooftop" and tagline "Six parcels. One night. No street level." are a name plus one plain line. The three-sentence briefing states the situation and the goal. Action labels are verbs. Hints name the real control for the device in use |
+| Typography | Checked | No new sizes. The game's canvas text stays at 12px labels and 15px bold flow words. The kit's tracked uppercase is platform-owned (**LOW, not fixable here**) |
+| Colors | Computed, not measured | The grade keeps the palette: cyan accent, amber parcel, green drop and magenta rival. The vignette darkens only the corners, away from the centre HUD. Contrast of HUD text over the moving scene was not measured |
+| UI | Screenshots inspected | The first screen at 390 shows name, tagline, briefing, difficulty and Play. In play every action has a touch button. The objective, the compass and the markers lead to the next step |
 
 ### Completion
 
-Stage 2 is implemented and builds. Typecheck, build, logic simulation and the browser interaction
-test passed. The design probe could not finish its screenshot on this machine's software renderer.
-Run length for human play is estimated from the simulation, not measured.
+Stage 3 is implemented and builds. Typecheck, build, rules scan and the browser play test at three
+sizes passed. The design probe did not finish on this machine's software renderer. The frame rate
+on real hardware and a full human playthrough are not measured.
 
 ## Rules for building on this template
 

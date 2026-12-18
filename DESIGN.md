@@ -80,10 +80,14 @@ the validation record in README.md.
 ## Elevation & Depth
 
 The interface is flat: the kit's panels are tonal (`surface` at 70%) with a 1px ink border at 35%.
-Depth lives in the 3D scene: an exponential fog, a moonlit directional light with soft shadows that
-follow the courier, a dim RoomEnvironment reflection at 0.12 for wet sheen, and bloom on medium and
-high quality (UnrealBloom 0.65 / 0.6 / 0.82, `index.ts` `render`). On the overlay, a radial vignette
-darkens the corners and a red edge shows low health or a hit.
+Depth lives in the 3D scene: an exponential fog, a moonlit directional light with filtered (PCF)
+shadows that follow the courier (shadow radius 2.5 on high, 1.5 otherwise), a dim RoomEnvironment
+reflection at 0.12 for wet sheen, and bloom on medium and high quality (UnrealBloom 0.65 / 0.6 /
+0.82, `index.ts` `render`). After the output pass, a colour grade (`grade.ts`) splits the tone:
+teal `+(-0.012, 0.006, 0.03)` in the shadows and sodium amber `+(0.035, 0.012, -0.025)` in the
+highlights, saturation 1.1, a lens vignette to 62% at the corners, a 0.0012 colour fringe at the
+edges and film grain at 0.035. A hit drains saturation and widens the fringe. On the overlay, a
+radial vignette darkens the corners and a red edge shows low health or a hit.
 
 ## Shapes
 
@@ -105,6 +109,8 @@ distance label, and the crack ring is a 20px progress arc.
 | Flare | `flares.ts` `Flares` | A red stick thrown in an arc. It lands with a spark burst, burns 7 s with a flickering red point light and rising sparks, and lures drones within 24 m |
 | Flare canister | `flares.ts` `Flares` | A red cylinder with a glowing band and a pulsing ground ring. Five are out on the roofs and respawn 35 s after pickup |
 | Flow | `flow.ts` `Flow` | Meter value 0–1, multiplier x1–x3, up to six rising words. A cyan ring of particles on each gain, and a cyan trail above 55% |
+| Colour grade | `grade.ts` `createGrade` | Final full-screen pass on medium and high: split tone, vignette, edge fringe, grain. Hurt desaturates. Off on low with the rest of post-processing |
+| Footfall splashes | `index.ts` (footsteps, jump, vault) | Pale blue droplets at each step (3 on low, 5 walking, 9 sprinting), at take-off and at the vault edge. Steps on skylight glass add a thin glass ring to the step sound |
 | HUD overlay | `overlay.ts` `drawOverlay` | Vignette, damage edge, compass, markers, crack ring, flow words, full-flow and hunted edge glows |
 
 ## Responsive behaviour
@@ -115,14 +121,18 @@ distance label, and the crack ring is a 20px progress arc.
 - Short (phone on its side): the compass goes in the top-row gap if it is at least 150 px wide,
   otherwise under the objective. When less than 150 px of height is free, the overlay draws only
   what matters most.
-- Quality scales shadow map size (1024 / 1536 / 2048), rain streak count (2.5k / 5.5k / 9k), the
-  skyline, traffic, neon point lights and bloom (off on low).
-- Reduced motion: camera shake, the FOV kick and lightning are scaled to 25%, and the hurt flicker
-  and red flash are off. Flow words stay in place instead of rising, and the flow and hunted edge
+- Quality scales shadow map size (1024 / 1536 / 2048), shadow softness, rain streak count
+  (2.5k / 5.5k / 9k), the skyline, traffic, neon point lights (3 / 5 / 7), footfall splashes and
+  bloom plus the colour grade (both off on low).
+- Reduced motion, read live so it applies mid-run: no camera shake, the FOV kick at 25%, lightning
+  flashes at 20%, grain held still, no hurt fringe or desaturation, and the hurt flicker and red
+  flash are off. Flow words stay in place instead of rising, and the flow and hunted edge
   glows are off.
 - Flow words are drawn only inside the marker field computed from the layout, so they never sit
   on the kit's pieces.
 
-Rendered at 390×844 and 1280×720 in headless Chromium (stage 2): no overflow, and the title,
-difficulty control and Play fit on the first screen at 390. Not inspected at 320 or 1440. See the
-validation record in README.md.
+Rendered at 1280×720, 390×844 and 844×390 in headless Chromium (stage 3), on the title screen and
+in play: no overflow, and nothing the game draws sits on the kit's objective, meters, counters,
+touch buttons or pause button. At 390 the title, tagline, briefing, difficulty control and Play fit
+on the first screen. Not inspected at 320 or 1440 (the design probe could not take its
+screenshots). See the validation record in README.md.

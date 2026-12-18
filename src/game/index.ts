@@ -22,6 +22,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createGrade } from './grade';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
 import { buildCourier } from './courier';
@@ -84,11 +85,14 @@ function setup(kit: Kit): Game {
   const camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.1, 600);
   kit.renderer.toneMappingExposure = 1.1;
   kit.renderer.shadowMap.enabled = true;
-  kit.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Filtered shadows; the sun's shadow radius (world.ts) softens them on high.
+  kit.renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const city = buildCity(kit, scene);
   const quality = kit.quality === 'low' ? 0.5 : 1;
-  const motion = kit.reducedMotion ? 0.25 : 1;
+  /** Camera shake and screen flashes, read live: the setting can change mid-run. */
+  const shakeScale = () => (kit.reducedMotion ? 0 : 1);
+  const flashScale = () => (kit.reducedMotion ? 0.2 : 1);
   const particles = new Particles(kit.quality === 'low' ? 700 : 1600);
   scene.add(particles.points);
   const drones = new Drones(kit, scene, city);
@@ -266,12 +270,12 @@ function setup(kit: Kit): Game {
     if (hit < 1) scratch.sub(focus).multiplyScalar(Math.max(0.12, hit - 0.06)).add(focus);
     camera.position.copy(scratch);
     if (shake > 0.001) {
-      camera.position.x += (Math.random() - 0.5) * shake * motion;
-      camera.position.y += (Math.random() - 0.5) * shake * motion;
+      camera.position.x += (Math.random() - 0.5) * shake * shakeScale();
+      camera.position.y += (Math.random() - 0.5) * shake * shakeScale();
       shake *= Math.max(0, 1 - dt * 8);
     }
     camera.lookAt(focus.x, focus.y + 0.35, focus.z);
-    const wantFov = 64 + (sprinting ? 8 : 0) * motion + (mode === 'zip' ? 10 * motion : 0);
+    const wantFov = 64 + ((sprinting ? 8 : 0) + (mode === 'zip' ? 10 : 0)) * (kit.reducedMotion ? 0.25 : 1);
     fov += (wantFov - fov) * Math.min(1, dt * 5);
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
   };
@@ -392,6 +396,7 @@ function setup(kit: Kit): Game {
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   let composedAt = '';
+  const grade = createGrade();
   const render = (renderer: THREE.WebGLRenderer) => {
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
@@ -401,16 +406,18 @@ function setup(kit: Kit): Game {
       composer.addPass(new RenderPass(scene, camera));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.65, 0.6, 0.82));
       composer.addPass(new OutputPass());
+      composer.addPass(grade.pass);
     }
     const key = `${sized.x}x${sized.y}`;
     if (key !== composedAt) { composedAt = key; composer.setSize(sized.x, sized.y); }
+    grade.update(sized.x, sized.y, worldTime, Math.max(hurt, blackout), kit.reducedMotion);
     composer.render();
   };
 
   /** What moves whether or not a run is on. */
   const animate = (dt: number) => {
     worldTime += dt;
-    city.update(dt, worldTime, focus, quality * motion);
+    city.update(dt, worldTime, focus, quality * flashScale());
     if (city.struck) sound.play('thunder');
     parcel.update(worldTime);
     beacon.update(worldTime);
@@ -576,6 +583,8 @@ function setup(kit: Kit): Game {
           coyote = 0;
           jumpBuffer = 0;
           sound.play('jump');
+          // Water kicked off the roof at take-off.
+          particles.burst(pos.x, pos.y + 0.08, pos.z, 12, 2.2, 0.3, 0.07, 0.55, 0.68, 0.85, -7);
           glassUnder = null;
         }
         vel.y -= GRAVITY * dt;
@@ -597,6 +606,7 @@ function setup(kit: Kit): Game {
             vaultTo.z = Math.max(ledge.minZ + 0.1, Math.min(ledge.maxZ - 0.1, vaultTo.z));
             vel.y = 0;
             sound.play('vault');
+            particles.burst(ledge.top > pos.y ? vaultTo.x : pos.x, ledge.top + 0.1, ledge.top > pos.y ? vaultTo.z : pos.z, 14, 2.6, 0.35, 0.08, 0.6, 0.72, 0.9, -7);
             score += Math.round(5 * flow.mult);
             gainFlow(0.08, 'Vault');
           }
@@ -670,7 +680,13 @@ function setup(kit: Kit): Game {
       const hspeed = Math.hypot(vel.x, vel.z);
       if (grounded && mode === 'run' && hspeed > 1) {
         stepTimer -= dt * hspeed;
-        if (stepTimer <= 0) { stepTimer = 2.3; sound.play('step'); }
+        if (stepTimer <= 0) {
+          stepTimer = 2.3;
+          sound.play(glassUnder ? 'glassstep' : 'step');
+          // A splash at each footfall, bigger at a sprint.
+          const n = kit.quality === 'low' ? 3 : sprinting ? 9 : 5;
+          particles.burst(pos.x, pos.y + 0.05, pos.z, n, 1.2 + hspeed * 0.12, 0.28, 0.06, 0.55, 0.68, 0.85, -8);
+        }
       }
       if (mode === 'run' && hspeed > 0.3) {
         let turn = Math.atan2(vel.x, vel.z) - facing;
