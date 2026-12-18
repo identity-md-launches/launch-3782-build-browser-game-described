@@ -68,9 +68,9 @@ the validation record in README.md.
 - The 3D view fills the page. The kit lays out its HUD in three shapes: `wide`, `upright` (a phone
   600 wide or less, held upright) and `short` (a phone on its side, or any view 500 tall or less).
 - The game never copies kit sizes. `hudroom.ts` turns `kit.hud.layout()` into boxes: `clear` (the
-  free area minus a margin of 8–20 px) and `slot` (the gap in the top row). `overlay.ts` draws the
-  compass in the top-centre slot on wide views and keeps markers inside the free area on phones. It
-  reads the layout every frame.
+  free area minus a margin of 8–20 px) and `slot` (the gap in the top row). `overlay.ts` keeps the
+  compass in the top row beside the objective and keeps markers, arrows and flow words inside the
+  free area on every shape. It reads the layout every frame.
 - HUD content the game supplies: the objective (top left), three or four meters (Vitals, Stamina,
   Flow with its multiplier in the label, and Detection only while a drone is noticing you), and four
   counters (Curfew, Parcels, Flares, Score).
@@ -115,7 +115,9 @@ distance label, and the crack ring is a 20px progress arc.
 
 ## Responsive behaviour
 
-- Wide (desktop, tablet): compass at top centre, markers anywhere in the view.
+- Wide (desktop, tablet): compass at top centre, slid right into the gap beside a long objective,
+  or under the objective if that gap is under 150 px. Markers, edge arrows and flow words stay
+  inside `layout.free`, above the meters, notice line and counters.
 - Upright phone: the compass goes under the objective and pause button. Markers stay inside
   `layout.free`, clear of the touch buttons along the bottom.
 - Short (phone on its side): the compass goes in the top-row gap if it is at least 150 px wide,

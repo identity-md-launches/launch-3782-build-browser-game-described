@@ -63,7 +63,7 @@ interface Tuning {
   slow: number;
 }
 const TUNING: Record<'relaxed' | 'standard' | 'hard', Tuning> = {
-  relaxed: { curfew: 130, perDelivery: 44, zap: 0.14, fall: 0.18, rival: 3.6, rivalStep: 0.18, drones: 2, mult: 0.8, flares: 3, hunt: 13, rivalDelay: 12, slow: 1.3 },
+  relaxed: { curfew: 110, perDelivery: 44, zap: 0.14, fall: 0.18, rival: 3.6, rivalStep: 0.18, drones: 2, mult: 0.8, flares: 3, hunt: 13, rivalDelay: 12, slow: 1.3 },
   standard: { curfew: 105, perDelivery: 34, zap: 0.2, fall: 0.25, rival: 4.2, rivalStep: 0.24, drones: 3, mult: 1, flares: 2, hunt: 9, rivalDelay: 8, slow: 1 },
   hard: { curfew: 90, perDelivery: 28, zap: 0.26, fall: 0.34, rival: 4.7, rivalStep: 0.3, drones: 4, mult: 1.4, flares: 1, hunt: 6.5, rivalDelay: 5, slow: 0.85 },
 };
@@ -136,6 +136,8 @@ function setup(kit: Kit): Game {
   let sprinting = false;
   let health = 1;
   let invulnerable = 0;
+  /** Seconds after a pickup in which the rival cannot snatch the parcel: time to turn and shove. */
+  let grabGrace = 0;
   let hurt = 0;
   let blackout = 0;
   let shake = 0;
@@ -351,7 +353,6 @@ function setup(kit: Kit): Game {
     const bonus = Math.round((500 + Math.min(60, curfew) * 5 + health * 150) * tune.mult * flow.mult);
     score += bonus;
     const extra = Math.round(flow.value * 12);
-    curfew += tune.perDelivery + extra;
     health = Math.min(1, health + 0.2);
     flares = Math.min(MAX_FLARES, flares + 1);
     sound.play('deliver');
@@ -369,6 +370,8 @@ function setup(kit: Kit): Game {
       });
       return;
     }
+    // The time bonus is only paid while the run goes on, so the win screen reports the curfew really left.
+    curfew += tune.perDelivery + extra;
     level += 1;
     hot = false;
     setPatrol();
@@ -497,6 +500,7 @@ function setup(kit: Kit): Game {
       words = WORDS[input.device];
       curfew -= dt;
       invulnerable = Math.max(0, invulnerable - dt);
+      grabGrace = Math.max(0, grabGrace - dt);
       hurt = Math.max(0, hurt - dt * 2);
       blackout = Math.max(0, blackout - dt * 1.6);
       shoveCool = Math.max(0, shoveCool - dt);
@@ -699,6 +703,7 @@ function setup(kit: Kit): Game {
       if (phase === 'pickup') {
         if (Math.hypot(pos.x - pickRoof.siteX, pos.z - pickRoof.siteZ) < 1.5 && Math.abs(pos.y - pickRoof.top) < 1.6 && mode !== 'zip') {
           phase = 'carry';
+          grabGrace = 0.9;
           parcel.group.visible = false;
           beacon.group.visible = true;
           beacon.place(dropRoof.siteX, dropRoof.top, dropRoof.siteZ);
@@ -735,7 +740,7 @@ function setup(kit: Kit): Game {
       const left = rival.update(dt, rivalTx, rivalTz, true, rival.carrying ? 0.8 : phase === 'carry' ? 0.88 : 1);
       if (rival.carrying && left < 1) { rival.carrying = false; rivalDrop = null; snatched = null; rival.stagger = 1; }
       else if (!rival.carrying && phase === 'pickup' && left < 1 && Math.abs(rival.pos.y - pickRoof.top) < 2.5) steal(false);
-      else if (!rival.carrying && phase === 'carry' && rival.stagger <= 0 && Math.hypot(rival.pos.x - pos.x, rival.pos.z - pos.z) < 1.0 && Math.abs(rival.pos.y - pos.y) < 1.5 && invulnerable <= 0 && mode !== 'zip') steal(true);
+      else if (!rival.carrying && phase === 'carry' && rival.stagger <= 0 && Math.hypot(rival.pos.x - pos.x, rival.pos.z - pos.z) < 1.0 && Math.abs(rival.pos.y - pos.y) < 1.5 && invulnerable <= 0 && grabGrace <= 0 && mode !== 'zip') steal(true);
       const rivalNear = Math.hypot(rival.pos.x - pos.x, rival.pos.z - pos.z, rival.pos.y - pos.y);
       if (input.pressed('primary')) {
         if (shoveCool <= 0) {

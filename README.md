@@ -66,7 +66,8 @@ writeFileSync(file, html);
 
 - **Goal:** pick up each parcel (amber marker), then deliver it to the drop (green beacon). Do that
   six times before the curfew.
-- **Curfew:** Normal starts at 1:45 and each delivery adds 34 s. Easy starts at 2:10 and adds 44 s.
+- **Curfew:** Normal starts at 1:45 and each delivery adds 34 s. Easy starts at 1:50 and adds 44 s. On every difficulty a courier who does
+  nothing hears the siren within 120 s.
   Hard starts at 1:30 and adds 28 s. Flow adds up to 12 s more per delivery. If the clock runs out,
   the siren sounds and the run is lost.
 - **Vault:** low obstacles are vaulted on the run. Ledges up to about 2.7 m are caught from a jump.
@@ -77,9 +78,11 @@ writeFileSync(file, html);
   ride a zip-line or throw a flare.
 - **Wet glass:** skylights crack while you stand on them and give way. A long drop costs health and
   flow, and puts you back on the last solid roof.
-- **Rival:** she runs straight for the pickup. If she gets there first it is hers, and a new job is
-  posted. While you carry a parcel she chases you, and if she catches you she snatches it. Shove
-  her while she carries your snatched parcel and you take it back.
+- **Rival:** she runs straight for the pickup, leaping street gaps and climbing the face of any
+  taller building or vent in her line (never through it). If she gets there first it is hers, and a
+  new job is posted. While you carry a parcel she chases you, and if she catches you she snatches
+  it, but not in the first 0.9 s after your pickup, which leaves time to shove. Shove her while she
+  carries your snatched parcel and you take it back.
 - **Flares (resource):** you hold up to 3. Easy starts with 3, Normal 2, Hard 1. Each delivery pays
   one, and red canisters on the roofs hold more. A flare that lands near drones pulls their
   searchlights onto it (purple beams) and breaks any lock. A flare at the rival's feet dazzles her.
@@ -107,7 +110,7 @@ writeFileSync(file, html);
 | Difficulty | Curfew | Per delivery | Drones at start | Flares | Stun damage | Rival | Hunt every |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Normal (default) | 1:45 | 34 s | 2, then 3 + level | 2 | 20% | 4.2 m/s | 9 s |
-| Easy | 2:10 | 44 s | 1, then 2 + level | 3 | 14%, slower lock-on (x1.3) | 3.6 m/s | 13 s |
+| Easy | 1:50 | 44 s | 1, then 2 + level | 3 | 14%, slower lock-on (x1.3) | 3.6 m/s | 13 s |
 | Hard | 1:30 | 28 s | 3, then 4 + level | 1 | 26%, faster lock-on (x0.85) | 4.7 m/s | 6.5 s |
 
 ## Source layout (`src/game`)
@@ -137,6 +140,27 @@ downloaded.
 Stage 3 (finish), recorded on 2026-12-18 against the final source and the committed `dist/`.
 Stage 1 and 2 records are in Git history; their checks were run again here where listed.
 
+### Stage 3 revision (review findings)
+
+| Finding | Change | Check and result |
+| --- | --- | --- |
+| Easy: an idle courier survived 120 s (curfew 130 s) | Easy curfew is 110 s (`src/game/index.ts:66`) | All three curfews (110, 105, 90 s) now end an idle run before 120 s, whatever the drones do |
+| Compass strip drawn over the objective on wide views | The wide branch of `overlay.ts` uses `kit.hud.layout()`: the strip stays top centre when it fits beside the objective, slides right into the top-row gap when the objective is long, and drops under the objective when the gap is under 150 px | Scratch geometry test (below) |
+| Markers, labels and edge arrows over the meters, notice line and counters on wide views | Wide views use the same field as phones: `hudRoom(layout).clear`, with arrows on an ellipse inside it and the row-stepping that keeps labels apart. The old `h - 124` clamp is gone. Flow words are also kept inside the field left to right | Scratch geometry test (below) |
+| Win screen's "curfew to spare" counted the last time bonus | The per-delivery bonus is added only when the run goes on (`deliver()` in `index.ts`) | Source review |
+| Rival ran through vents and rose through facades | `rival.ts`: before each step she probes the ground ahead. If it is more than 0.7 m above her, she climbs the face at 1.6 times her run speed in the hang pose, then runs on | Scratch test with a 15 m roof, a 1 m vent, a street gap and a 25 m tower: 0 frames inside a solid (the previous code: 9), reaches the tower roof at y 25 |
+| Snatch on the same frame as a pickup | `grabGrace` of 0.9 s after a pickup, during which she cannot snatch | Source review |
+
+Scratch geometry test: `overlay.ts` was bundled with esbuild and run in Node against a recording
+2D context, with kit layouts built from the shell's CSS rectangles. These were 1280×720 with the
+long last-parcel objective (ends x 560), four meters (top 586) and the notice room (top 581);
+1280×720 with a short objective; 1024×768; 390×844 touch; and 844×390 touch. Each layout ran
+3000 random camera angles with three markers and a flow word. Result: 418,452 draw operations and 0
+overlaps with the objective, meters, counters, notice room, action buttons or pause button. The
+same test on the previous `overlay.ts` found 25,651 overlaps at 1280×720 (strip over the objective,
+arrows and labels on the notice room). Typecheck (`npx tsc --noEmit -p .`) and `npm run build` pass
+after these changes. The browser probe was not run again for this revision.
+
 ### What stage 3 changed
 
 - **Look:** a colour grade pass after the output pass (`src/game/grade.ts`): teal shadows, amber
@@ -161,7 +185,7 @@ Stage 1 and 2 records are in Git history; their checks were run again here where
 | Production build | `npm run build`, then the stamp step | Passed: `dist/index.html`, `dist/assets/index-*.js` (803 kB, 222 kB gzip), `dist/assets/index-*.css`. Asset URLs are relative (`./assets/...`) |
 | Source rules scan | `grep` over `src/game/*.ts` for page globals, banned member names, `any`, `as unknown`, `as never`, type guards, `declare`, `Object.keys/values/entries/assign`, `for-in`, spread, `JSON.parse`, `destination`, `kit.owns`, `resume`, `preview` | No hits. Imports are `three`, `three/addons/postprocessing` (EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass), `three/addons/environments`, own files and kit types. `items.json` is `{ "items": [] }` |
 | Browser play test | Scratch Playwright script (not delivered) serving `dist/` to headless Chromium with SwiftShader WebGL. Wide is played with the keyboard (W, Space, G). Upright and short are played with touch (Play, then a drag on the move side) | Passed at 1280×720, 390×844 and 844×390: no page errors, no failed requests, no horizontal overflow, `og:image` present. After the shadow fix the console is clean. Play started on each input. The HUD showed objective, Vitals, Stamina, Flow, Curfew, Parcels, Flares and Score. On the keyboard, G threw a flare (Flares 2/3 to 1/3) and the red burn shows in the screenshot |
-| HUD placement | Screenshots and the kit's measured rectangles at the three sizes | Compass, markers and distance labels stay inside the free area at all three sizes. Nothing overlaps the objective, meters, counters, touch buttons or pause button, and nothing is cut off |
+| HUD placement | Screenshots and the kit's measured rectangles at the three sizes, then the revision's geometry test (above) | The first pass missed the wide-view overlaps a reviewer found (compass under a long objective, arrows on the notice line). Fixed in the revision: the geometry test finds 0 overlaps at all three sizes and at 1024×768 |
 | Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` with `IMD_PLAYWRIGHT` set | **Did not complete.** `render` failed with `page.screenshot: Timeout 30000ms exceeded`: on software WebGL the game draws 0.4–0.9 frames a second, too slow for the probe's 30 s screenshot. No other check was measured |
 
 ### Limitations

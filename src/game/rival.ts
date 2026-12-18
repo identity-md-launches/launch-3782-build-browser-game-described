@@ -1,6 +1,7 @@
 // The rival courier: a runner in magenta who races you to every pickup. She
-// takes the straight line, bounds gaps in long leaps and hoists onto anything in
-// the way. If she reaches a parcel first it is hers; if you are carrying one and
+// takes the straight line, bounds gaps in long leaps and climbs anything in the
+// way: at a wall or a vent taller than her she stops at its face and scales it
+// before she runs on, never through it. If she reaches a parcel first it is hers; if you are carrying one and
 // she catches you, she snatches it.
 import * as THREE from 'three';
 import { buildCourier, type Figure } from './courier';
@@ -18,6 +19,7 @@ export class Rival {
   private leapFrom = 0;
   private heading = 0;
   private moving = 0;
+  private climbing = false;
   private time = 0;
   private city: City;
 
@@ -34,6 +36,7 @@ export class Rival {
     this.lastTop = this.city.ground(x, z, 0.3, 999, 0);
     this.pos.set(x, this.lastTop, z);
     this.leap = 0;
+    this.climbing = false;
     this.stagger = 1.5;
     this.carrying = false;
     this.figure.group.position.copy(this.pos);
@@ -49,8 +52,19 @@ export class Rival {
     let step = 0;
     if (active && this.stagger <= 0 && dist > 0.3) {
       step = Math.min(dist, this.speed * pace * (this.leap > 0 ? 1.15 : 1) * dt);
-      this.pos.x += (dx / dist) * step;
-      this.pos.z += (dz / dist) * step;
+      const nx = this.pos.x + (dx / dist) * step;
+      const nz = this.pos.z + (dz / dist) * step;
+      const ahead = this.city.ground(nx, nz, 0.3, 999, 0);
+      this.climbing = ahead >= 2 && ahead > this.pos.y + 0.7;
+      if (this.climbing) {
+        // A facade or a ledge above her: up its face first, hand over hand.
+        this.leap = 0;
+        this.pos.y = Math.min(ahead, this.pos.y + this.speed * 1.6 * pace * dt);
+        this.lastTop = this.pos.y;
+      } else {
+        this.pos.x = nx;
+        this.pos.z = nz;
+      }
       let turn = Math.atan2(dx, dz) - this.heading;
       while (turn > Math.PI) turn -= Math.PI * 2;
       while (turn < -Math.PI) turn += Math.PI * 2;
@@ -59,7 +73,9 @@ export class Rival {
     this.moving += ((step > 0 ? 1.2 : 0) - this.moving) * Math.min(1, dt * 8);
     // Height: whatever she is over, leaping when there is nothing but street below.
     const under = this.city.ground(this.pos.x, this.pos.z, 0.3, 999, 0);
-    if (under < 2) {
+    if (this.climbing) {
+      // Height was set by the climb; winded on the wall, she hangs where she is.
+    } else if (under < 2) {
       if (this.leap === 0) this.leapFrom = this.lastTop;
       this.leap += step;
       this.pos.y = this.leapFrom + Math.sin(Math.min(1, this.leap / 14) * Math.PI) * 2.6;
@@ -71,7 +87,7 @@ export class Rival {
     const g = this.figure.group;
     g.position.copy(this.pos);
     g.rotation.y = this.heading;
-    this.figure.update(dt, { time: this.time, speed: this.moving, air: this.leap > 0, hang: false, vault: 0, carrying: this.carrying, hurt: this.stagger > 1 ? 0.5 : 0 });
+    this.figure.update(dt, { time: this.time, speed: this.moving, air: this.leap > 0, hang: this.climbing, vault: 0, carrying: this.carrying, hurt: this.stagger > 1 ? 0.5 : 0 });
     return dist;
   }
 }
