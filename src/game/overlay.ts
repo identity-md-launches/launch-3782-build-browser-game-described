@@ -23,6 +23,10 @@ export interface OverlayState {
   channel: { x: number; y: number; z: number; progress: number } | null;
   reducedMotion: boolean;
   time: number;
+  /** Short words that rise from where a move was made (flow gains). */
+  pops?: ReadonlyArray<{ text: string; x: number; y: number; z: number; age: number }>;
+  /** 0..1: a purple wash at the edges while flow is full, red while hunted. */
+  glow?: { flow: number; hunted: number };
 }
 
 const view = new THREE.Vector3();
@@ -231,6 +235,39 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state:
       ctx.restore();
       ctx.fillStyle = 'rgba(240, 236, 226, 0.85)';
       if (worded) ctx.fillText(words, wordsX, ey + wordsDown);
+    }
+  }
+
+  // Flow words rising from where the move was made.
+  if (state.pops && state.pops.length > 0) {
+    ctx.font = '700 15px system-ui, -apple-system, Segoe UI, sans-serif';
+    for (const pop of state.pops) {
+      view.set(pop.x, pop.y, pop.z).applyMatrix4(camera.matrixWorldInverse);
+      const depth = -view.z;
+      if (depth <= 0.1) continue;
+      const sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
+      const sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2) - pop.age * (state.reducedMotion ? 0 : 36);
+      if (sy < fieldTop + 20 || sy > fieldBottom - 20) continue;
+      ctx.globalAlpha = Math.max(0, Math.min(1, (1.4 - pop.age) * 2));
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.7)';
+      ctx.fillText(pop.text, sx + 1, sy + 1);
+      ctx.fillStyle = 'rgba(140, 240, 255, 1)';
+      ctx.fillText(pop.text, sx, sy);
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = FONT;
+  }
+
+  // Edge glow: cyan while flow is full, a red pulse while a drone is hunting.
+  if (state.glow && !state.reducedMotion) {
+    const f = Math.max(0, state.glow.flow - 0.7) / 0.3;
+    const r = state.glow.hunted * (0.5 + 0.5 * Math.sin(state.time * 6));
+    if (f > 0.01 || r > 0.01) {
+      const edge = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.38, w / 2, h / 2, Math.hypot(w, h) * 0.56);
+      edge.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      edge.addColorStop(1, r > f * 0.5 ? `rgba(255, 60, 50, ${(r * 0.28).toFixed(3)})` : `rgba(70, 224, 255, ${(f * 0.22).toFixed(3)})`);
+      ctx.fillStyle = edge;
+      ctx.fillRect(0, 0, w, h);
     }
   }
 

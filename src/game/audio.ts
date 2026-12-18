@@ -6,7 +6,8 @@ import type { Kit } from '../platform/kit/types';
 
 export type SoundName =
   | 'jump' | 'land' | 'vault' | 'step' | 'zip' | 'crack' | 'shatter' | 'pickup' | 'deliver'
-  | 'steal' | 'spotted' | 'zap' | 'lost' | 'siren' | 'fall' | 'win' | 'lose' | 'thunder' | 'tick' | 'sprint';
+  | 'steal' | 'spotted' | 'zap' | 'lost' | 'siren' | 'fall' | 'win' | 'lose' | 'thunder' | 'tick' | 'sprint'
+  | 'flare' | 'ignite' | 'lure' | 'dazzle' | 'flow' | 'cache' | 'hunt' | 'shove' | 'empty';
 
 export interface SoundState {
   /** 0..1: how near the nearest drone is. */
@@ -251,6 +252,15 @@ export function createSound(kit: Kit): Sound {
         break;
       }
       case 'tick': note(2000, t, 0.05, 'square', 0.04, master); break;
+      case 'flare': burst(t, 0.35, 'bandpass', 2400, 0.25, master, 1.2); note(600, t, 0.2, 'sine', 0.05, master); break;
+      case 'ignite': burst(t, 0.9, 'highpass', 2500, 0.35, master); burst(t, 0.25, 'lowpass', 300, 0.5, master); break;
+      case 'lure': [0, -3, -7].forEach((s2, i) => note(hz(s2 + 36), t + i * 0.07, 0.25, 'square', 0.035, master)); break;
+      case 'dazzle': note(1760, t, 0.4, 'sawtooth', 0.04, master); note(1244, t + 0.05, 0.5, 'sawtooth', 0.04, master); burst(t, 0.3, 'highpass', 5000, 0.2, master); break;
+      case 'flow': note(hz(24 + [0, 3, 7, 10, 12][Math.floor(Math.random() * 5)]), t, 0.35, 'triangle', 0.08, master); note(hz(36), t + 0.05, 0.25, 'sine', 0.04, master); break;
+      case 'cache': [0, 7, 12].forEach((s2, i) => note(hz(s2 + 19), t + i * 0.05, 0.3, 'triangle', 0.1, master)); break;
+      case 'hunt': note(440, t, 0.5, 'sawtooth', 0.07, master); note(415, t + 0.25, 0.6, 'sawtooth', 0.07, master); burst(t, 0.4, 'lowpass', 200, 0.4, master); break;
+      case 'shove': burst(t, 0.18, 'lowpass', 400, 0.6, master); note(160, t, 0.15, 'triangle', 0.12, master); break;
+      case 'empty': note(300, t, 0.08, 'square', 0.04, master); note(220, t + 0.09, 0.1, 'square', 0.04, master); break;
       case 'thunder':
         burst(t + 0.2, 3, 'lowpass', 160, 0.9, master);
         burst(t + 0.1, 1.2, 'lowpass', 600, 0.25, master);

@@ -39,7 +39,10 @@ Colours with a game meaning, used the same way in the world, the overlay and the
 | Drop beacon | `#5dff8f` / `rgba(93,255,143,.95)` | `marks.ts` `buildBeacon`, overlay marker |
 | Rival | `#ff3fa4` / `rgba(255,63,164,.9)` | `rival.ts`, overlay marker |
 | Zip-line | `#46e0ff` | `world.ts` beacons, overlay marker near a mast |
-| Searchlight: idle, noticing, locked | `#fff1c4`, `#ffb347`, `#ff4a3a` | `drones.ts` `update` |
+| Searchlight: idle, noticing, locked, lured by a flare | `#fff1c4`, `#ffb347`, `#ff4a3a`, `#c070ff` | `drones.ts` `update` |
+| Flare and flare canister | stick emissive `#ff2a14`, tip `#ff5a3a`, light `#ff3a1c`; canister `#8a1712` with a `#ff4a2a` band; overlay marker `rgba(255,96,70,.9)` | `flares.ts`, `index.ts` HUD markers |
+| Flow | words `rgba(140,240,255,1)` over a `rgba(6,10,18,.7)` offset shadow; trail and ring particles cyan; full-flow edge `rgba(70,224,255,≤.22)` | `overlay.ts`, `index.ts` `gainFlow` |
+| Hunted (last parcel) | pulsing edge `rgba(255,60,50,≤.28)` | `overlay.ts` |
 | Stun bolt | `#8fe8ff` | `drones.ts` |
 | Night | background `#0b1020`, fog `#101a2c` (FogExp2) | `world.ts` |
 
@@ -53,7 +56,8 @@ The game adds no typeface. Kit text uses the stack `ui-sans-serif, system-ui, -a
 'Segoe UI', sans-serif` at 500 15px/1.45 (`src/platform/shell.css:15`), with the kit's own sizes
 for the title, the headings, the labels and the tabular numbers in the counters. The game's canvas
 overlay uses `600 12px system-ui, -apple-system, Segoe UI, sans-serif` (`overlay.ts` `FONT`) for
-marker distances and compass letters. The neon signs in the world draw their words at
+marker distances and compass letters, and `700 15px` of the same stack for the flow words that rise
+from a move ("Gap jump", "Close call"). The neon signs in the world draw their words at
 `700 40px system-ui` on a canvas (`citytex.ts` `signTexture`).
 
 The kit's tracked uppercase labels are platform choices and cannot be changed from the game. See
@@ -67,8 +71,11 @@ the validation record in README.md.
   free area minus a margin of 8–20 px) and `slot` (the gap in the top row). `overlay.ts` draws the
   compass in the top-centre slot on wide views and keeps markers inside the free area on phones. It
   reads the layout every frame.
-- HUD content the game supplies: the objective (top left), two or three meters (Vitals, Stamina,
-  and Detection only while a drone is noticing you), and three counters (Curfew, Parcels, Score).
+- HUD content the game supplies: the objective (top left), three or four meters (Vitals, Stamina,
+  Flow with its multiplier in the label, and Detection only while a drone is noticing you), and four
+  counters (Curfew, Parcels, Flares, Score).
+- Title options: one Difficulty control with three short labels (Normal, Easy, Hard), short enough
+  for the kit's segmented control to fit at 390 wide.
 
 ## Elevation & Depth
 
@@ -95,7 +102,10 @@ distance label, and the crack ring is a 20px progress arc.
 | Drone | `drones.ts` `Drones` | A hull, rotors, a beam cone and a ground pool. The three nearest drones get real spotlights (two on low quality) |
 | Skylight | `world.ts` (`Glass`, `shatter`) | Glows and shivers as it cracks, shatters after about 0.75 s underfoot, and is replaced after 14 s |
 | Zip-line | `world.ts` `addZip` | A tall mast with a blinking cyan beacon, a sagging cable and a short end mast |
-| HUD overlay | `overlay.ts` `drawOverlay` | Vignette, damage edge, compass, markers, crack ring |
+| Flare | `flares.ts` `Flares` | A red stick thrown in an arc. It lands with a spark burst, burns 7 s with a flickering red point light and rising sparks, and lures drones within 24 m |
+| Flare canister | `flares.ts` `Flares` | A red cylinder with a glowing band and a pulsing ground ring. Five are out on the roofs and respawn 35 s after pickup |
+| Flow | `flow.ts` `Flow` | Meter value 0–1, multiplier x1–x3, up to six rising words. A cyan ring of particles on each gain, and a cyan trail above 55% |
+| HUD overlay | `overlay.ts` `drawOverlay` | Vignette, damage edge, compass, markers, crack ring, flow words, full-flow and hunted edge glows |
 
 ## Responsive behaviour
 
@@ -108,7 +118,11 @@ distance label, and the crack ring is a 20px progress arc.
 - Quality scales shadow map size (1024 / 1536 / 2048), rain streak count (2.5k / 5.5k / 9k), the
   skyline, traffic, neon point lights and bloom (off on low).
 - Reduced motion: camera shake, the FOV kick and lightning are scaled to 25%, and the hurt flicker
-  and red flash are off.
+  and red flash are off. Flow words stay in place instead of rising, and the flow and hunted edge
+  glows are off.
+- Flow words are drawn only inside the marker field computed from the layout, so they never sit
+  on the kit's pieces.
 
-Rendered behaviour at 320, 390 and 1440 wide was not inspected (no browser could start on the
-build machine). See the validation record in README.md.
+Rendered at 390×844 and 1280×720 in headless Chromium (stage 2): no overflow, and the title,
+difficulty control and Play fit on the first screen at 390. Not inspected at 320 or 1440. See the
+validation record in README.md.

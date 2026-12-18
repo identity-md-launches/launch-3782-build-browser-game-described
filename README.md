@@ -62,37 +62,69 @@ writeFileSync(file, html);
 | Sprint (uses stamina) | Shift (hold) | B | Sprint |
 | Ride a zip-line (at a blue-lit mast) | E | X | Zip |
 | Shove the rival | Left mouse / F | Right trigger | Shove |
+| Throw a flare where you look | Right mouse / G | Left trigger | Flare |
 
-- **Goal:** pick up each parcel (amber pillar), then deliver it to the drop (green beacon). Do that
-  six times.
-- **Curfew:** the clock starts at 1:50 (1:35 on Hard). Each delivery adds 42 s (36 s on Hard).
-  When it runs out the siren sounds and the run is lost. A player who does nothing loses within
-  110 s.
+- **Goal:** pick up each parcel (amber marker), then deliver it to the drop (green beacon). Do that
+  six times before the curfew.
+- **Curfew:** Normal starts at 1:45 and each delivery adds 34 s. Easy starts at 2:10 and adds 44 s.
+  Hard starts at 1:30 and adds 28 s. Flow adds up to 12 s more per delivery. If the clock runs out,
+  the siren sounds and the run is lost.
 - **Vault:** low obstacles are vaulted on the run. Ledges up to about 2.7 m are caught from a jump.
-- **Zip-lines** cross the two avenues that are too wide to jump.
+- **Zip-lines** cross the two avenues that are too wide to jump. From the second job on, every drop
+  is across an avenue from its pickup.
 - **Drones:** standing in a searchlight pool fills the Detection meter. When it is full, the drone
-  locks on, chases you with its beam and fires stun bolts. Sprint out of the beam, drop off an edge
-  or ride a zip-line to break the lock.
-- **Wet glass:** skylights crack while you stand on them and shatter after about 0.75 s. A long drop
-  costs health and puts you back on the last solid roof.
-- **Rival:** she runs straight for the pickup. If she reaches it first it is hers, and a new job is
-  posted. While you carry a parcel she chases you. A shove staggers her for about 3 s.
-- **Rising pressure:** each delivery adds a drone and makes the patrols faster, their beams wider
-  and their lock quicker. The rival also gets faster.
+  locks on, chases you with its beam and fires stun bolts. Sprint out of the beam, drop off an edge,
+  ride a zip-line or throw a flare.
+- **Wet glass:** skylights crack while you stand on them and give way. A long drop costs health and
+  flow, and puts you back on the last solid roof.
+- **Rival:** she runs straight for the pickup. If she gets there first it is hers, and a new job is
+  posted. While you carry a parcel she chases you, and if she catches you she snatches it. Shove
+  her while she carries your snatched parcel and you take it back.
+- **Flares (resource):** you hold up to 3. Easy starts with 3, Normal 2, Hard 1. Each delivery pays
+  one, and red canisters on the roofs hold more. A flare that lands near drones pulls their
+  searchlights onto it (purple beams) and breaks any lock. A flare at the rival's feet dazzles her.
+  A lured drone stuns anything that runs through its beam, so luring drones onto her path stops her
+  too.
+- **Flow (risk for reward):** vaults, gap jumps between roofs, zip-lines, slipping out of a beam at
+  the last moment, getting off cracked glass, shoves and dazzles build it. Flow multiplies all score
+  (x1 to x3), adds up to 12% speed, makes drones slower to lock on, and adds curfew time at each
+  drop. It drains when you stand still, halves under a stun and is lost in a fall.
+
+### The run
+
+1. **Opening (teaches by play):** the first pickup is close, with one drone fewer and the rival held
+   back for 5–12 s. A flare canister sits near the start. One-time hints name your actual controls
+   the first time you need sprint, meet a beam, step on glass, find a flare, build flow or have the
+   rival close in.
+2. **Rising pressure:** each delivery adds a drone and makes the patrols faster, wider and quicker
+   to lock on. The rival gets faster, and the jobs get longer and cross the avenues.
+3. **Peak:** the sixth parcel is hot. Lightning strikes, the siren sounds, two more drones launch,
+   the rival speeds up, and while you carry it a drone is ordered to hunt you every 6.5–13 s. Flares
+   break the hunt. The hot parcel's drop is the furthest of the night.
+4. **Ending:** deliver it and the run is won. The end screen shows time, parcels, steals and
+   take-backs, stuns and falls, flares and drones lured, and peak flow.
+
+| Difficulty | Curfew | Per delivery | Drones at start | Flares | Stun damage | Rival | Hunt every |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Normal (default) | 1:45 | 34 s | 2, then 3 + level | 2 | 20% | 4.2 m/s | 9 s |
+| Easy | 2:10 | 44 s | 1, then 2 + level | 3 | 14%, slower lock-on (x1.3) | 3.6 m/s | 13 s |
+| Hard | 1:30 | 28 s | 3, then 4 + level | 1 | 26%, faster lock-on (x0.85) | 4.7 m/s | 6.5 s |
 
 ## Source layout (`src/game`)
 
 | File | What it holds |
 | --- | --- |
-| `index.ts` | The `GameDefinition`, run rules, courier movement (run, sprint, jump, vault, zip), camera, HUD |
+| `index.ts` | The `GameDefinition`, run rules, courier movement (run, sprint, jump, vault, zip), the run arc, hints, camera, HUD |
+| `flares.ts` | Thrown flares (arc, landing, burn light) and the flare canisters on the roofs |
+| `flow.ts` | The flow meter: gains, drain, multiplier and the rising words shown on the HUD canvas |
 | `world.ts` | The city: 64 rooftops split by two avenues, props, skylights, zip-lines, street, skyline, traffic, rain shader, lightning, collision queries |
 | `citytex.ts` | Canvas-drawn textures: facades with lit windows, wet roofs, asphalt, neon signs, glass, beams |
 | `courier.ts` | The courier figure built from primitives, with run, jump, vault and hang poses |
-| `drones.ts` | Patrol drones, searchlights, detection, lock-on and stun bolts |
+| `drones.ts` | Patrol drones, searchlights, detection, lock-on, stun bolts, flare lures, hunt orders, near misses |
 | `rival.ts` | The rival courier's movement and leaps |
 | `marks.ts` | Parcel and drop-beacon markers |
-| `audio.ts` | Generated sound: rain bed, adaptive synth score, drone hum, zip whine, effects, siren |
-| `overlay.ts`, `hudroom.ts` | Compass, target markers and the glass-crack ring on the HUD canvas, placed from `kit.hud.layout()` |
+| `audio.ts` | Generated sound: rain bed, adaptive synth score, drone hum, zip whine, effects, siren, flare, flow chimes |
+| `overlay.ts`, `hudroom.ts` | Compass, target markers, flow words, edge glows and the glass-crack ring on the HUD canvas, placed from `kit.hud.layout()` |
 | `particles.ts`, `textures.ts` | Shared point-particle pool, RNG and noise helpers |
 | `items.json` | `{ "items": [] }`: the game has no items |
 
@@ -101,75 +133,61 @@ downloaded.
 
 ## Validation record
 
-Recorded on 2026-12-18 against the final source and the committed `dist/`.
+Stage 2 (depth), recorded on 2026-12-18 against the final source and the committed `dist/`.
 
 ### Commands and results
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Typecheck | `npx tsc --noEmit -p .` | Passed, no errors |
-| Production build | `npm run build`, then the stamp step | Passed. `dist/index.html`, `dist/assets/index-*.js` (788 kB, 216 kB gzip), `dist/assets/index-*.css` |
-| Source rules scan | `grep` for page globals, banned member names, `any`, `as unknown`, `Object.keys/values/entries/assign`, `destination` in `src/game` | No game-code hits. The only `constructor` hits are class constructor declarations, the same form the template's own sample uses |
-| Logic simulation | A scratch harness (`test/scratch/sim.ts`, not delivered) bundles `src/game` with esbuild and runs `setup`, `idle`, `start`, `update` and `snapshot` under a stub kit in Node | Passed, no exceptions (details below) |
-| Browser play test | Playwright script against the served `dist/` at 390×844 and 1280×720 | **Did not run.** No browser could start: the cached Chromium and headless shell fail with `libatk-1.0.so.0: cannot open shared object file` |
-| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | **Did not run.** The `render` check failed because Playwright's browser could not be found or launched (same missing system library). No screenshots exist |
+| Typecheck | `npx tsc --noEmit -p .` | Passed, exit 0 |
+| Production build | `npm run build`, then the stamp step | Passed. `dist/index.html`, `dist/assets/index-*.js` (801 kB, 221 kB gzip), `dist/assets/index-*.css` |
+| Source rules scan | `grep` for page globals, banned member names, `any`, `as unknown`, `as never`, type guards, `declare`, `Object.keys/values/entries/assign`, `for-in`, spread, `destination`, `JSON.parse`, imports | No game-code hits. `top` matches are local variables and comments. `constructor` matches are class constructor declarations, as in stage 1. Imports are `three`, `three/addons/postprocessing`, `three/addons/environments`, own files and kit types |
+| Logic simulation | Scratch harness (`test/scratch/sim.mjs`, not delivered). It bundles `src/game` with esbuild and runs `setup`, `start`, `update` and `snapshot` under a stub kit in Node. A scripted courier walks straight to each target at 5 m/s (good) or 5.75 m/s (very good), stops 5 s at each avenue crossing for the zip-line, throws flares when a beam is near or the rival leads, and shoves her | Passed, no exceptions. Progress never dropped and every stat stayed finite (details below) |
+| Browser test | Scratch Playwright script (`test/scratch/play.mjs`) against the served `dist/` at 390×844 and 1280×720, in headless Chromium with SwiftShader. It runs with system libraries unpacked from Ubuntu packages into a temp folder | Passed: no page errors, console errors or failed requests, and no horizontal overflow. Title, description, favicon, `og:title` and `og:image` are present. Easy gives a 2:10 curfew and 3 flares. Pressing G dropped Flares from 3/3 to 2/3. Escape pauses. HUD shows objective, Vitals, Stamina, Flow, Curfew, Parcels, Flares and Score |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (with the same Playwright) | **Did not complete.** The `render` check failed: `page.screenshot: Timeout 30000ms exceeded`. The software-rendered WebGL loop is too slow for its 30 s screenshot. No other check was measured |
 
-Logic simulation results, at 30 steps a second:
+Simulation results (3 runs each for the scripted good and very good courier):
 
-- An idle player on Standard lost in 80–110 s across runs: either the curfew at 110 s or drone
-  stuns first. On Hard the idle player lost in 31–36 s to drone stuns. Both stay under the
-  120 s limit. `kit.end({ won: false })` came with a title, a reason and five result lines.
-- A blind scripted runner (sprinting forward, jumping, pressing Zip and Shove) triggered falls,
-  respawns, a rival steal, a drone lock-on, the zip prompt and the 20-second curfew warning. It
-  ended with `won: false`.
-- Every frame, `snapshot()` had a whole, non-negative score, progress in 0..1 that never dropped,
-  health in 0..1, and only finite numbers in `stats`.
-- `start()` called a second time without a reload reset the run cleanly.
-- The win path (six deliveries leading to `kit.end({ won: true })`) was checked by reading the
-  code only. The scripted runner cannot navigate the roofs, so no automated run reached it.
-
-Fixes made from these checks and a code review before the final build:
-
-- Roof props could stand on the parcel and beacon spot in the middle of a roof. They are now kept
-  3.4–4.6 m from the centre (`src/game/world.ts`, prop placement).
-- On skylight buildings, vaulting chose the lowest stacked box. It now chooses the highest one, so
-  the courier cannot vault into a roof slab (`world.ts`, `push`).
-- Two diagonal zip-lines could pass through taller towers. They were removed, and only
-  avenue-crossing lines remain.
-- Masts on tall roofs were out of reach. You now clip on from the mast's own roof (`Zip.base`).
-- Drone stuns came too often. The cooldown went from 1.6 s to 2.4 s (`src/game/drones.ts`).
+- **Normal:** won 5 of 6 in 2:36–3:52 with 1:48–3:07 of curfew left. The lost run died to stuns:
+  the script never dodges a beam. An idle player lost in 105 s (curfew).
+- **Easy:** won 6 of 6 in 2:02–3:15 with 3:39–5:21 left. Idle lost in 130 s.
+- **Hard:** won 1 of 6. The others died to drone stuns at 2:23–3:53. Idle lost in 36 s.
+- Each run used the new mechanics: 5–9 flares thrown, 2–17 drones lured, and steals often taken
+  back (up to 6 in a run). Flow peaked at x3.
+- The scripted courier moves in a straight line over every roof, with no climbing, missed jumps or
+  route finding. A real player is slower, so real runs on Normal should land in the 3–8 minute
+  range with less curfew to spare. This is an estimate: no human play test was run.
 
 ### Better Interface review (pinned guide, six domains)
 
-Scope: the game's own surfaces in `src/game`: the HUD canvas overlay, the HUD text it feeds to the
-kit, the title and end text, and the theme colours. Plus the export's `index.html` head. The kit's
-screens, buttons and CSS (`src/platform/**`) are platform-owned and read-only, so findings there
-are recorded as limitations, not fixed. No rendered check ran (see above). Every item below comes
-from the source.
+Scope: the game's own surfaces in `src/game`. That is the HUD canvas overlay, the HUD text it feeds
+to the kit, the title, option and end text, and the theme colours. Plus the export's `index.html`
+head. The kit's screens, buttons and CSS (`src/platform/**`) are platform-owned and read-only.
 
 | Domain | Coverage | Notes |
 | --- | --- | --- |
-| Accessibility | Checked (source only) | Native buttons, focus rings (`src/platform/shell.css:60`) and keyboard, controller and touch input are kit-owned. The game honours `kit.reducedMotion`: camera shake and FOV kick are scaled by `motion` (`src/game/index.ts`, `placeCamera`), lightning is dimmed, the stun flicker is off, and the overlay drops its red flash. State is never shown by colour alone: beam colour changes come with the Detection meter, an alarm beep and a "Spotted" notice. Not performed: screen reader, native zoom, physical devices |
-| Layout | Checked (source only) | All canvas drawing is placed from `kit.hud.layout()` through `hudroom.ts`/`overlay.ts`, with wide, upright and short layouts, kept off the kit's pieces and the insets. Not performed: rendered check at 320, 390 and 1440 wide |
-| Writing | Checked | Action labels are verbs: Jump, Sprint, Zip, Shove. Each objective names the next step ("Pick up parcel 2 of 6: follow the amber light"). Prompts name the player's actual control (`useWord`). End screens give the reason and what to try next in the game's voice |
-| Typography | Checked, with a limitation | The game adds no type of its own beyond the kit's. The kit's tracked uppercase labels (`src/platform/shell.css:22,24,28,44`) go against the "no small tracked capitals" rule, but the file is read-only |
-| Colors | Checked (computed from tokens) | Theme `ink #e8eef8` on `surface #0a0f1c` is 16.41:1. `accent #46e0ff` on surface is 12.17:1. The kit's primary-button text `#14110a` on the accent is 12.00:1. These are computed from the hex values, not measured on screen. Over the 3D view, HUD contrast is unverified |
-| UI | Checked (source only) | Markers use colour and shape (an urgent target pulses). The crack ring fills as glass gives way. The theme carries the game's palette into the kit's screens. Not performed: visual inspection |
+| Accessibility | Source, plus two screenshots | Input, focus and buttons are kit-owned. New effects respect `kit.reducedMotion`: flow words do not rise and the edge glows are off. Hunted and full-flow states are not shown by colour alone: each also has a notice, a sound and a HUD change (objective text, Flow meter) |
+| Layout | Rendered at 390 and 1280 | No horizontal overflow. Flow words are drawn only inside the marker field computed from `kit.hud.layout()`. Rendered check at 320 not performed |
+| Writing | Checked | Action labels are verbs (Jump, Sprint, Zip, Shove, Flare). Hints name the device's real control (`WORDS` in `index.ts`). The objective always names the next step and the parcel count |
+| Typography | Checked | The game adds one canvas size (15px bold, flow words) to the 12px canvas labels. The kit's tracked uppercase is platform-owned |
+| Colors | Computed, not measured | New hues: flare red, lure purple `#c070ff`, flow cyan. Flow words have a dark offset shadow for legibility over the 3D view. HUD contrast over the scene is not measured |
+| UI | Screenshots inspected | Title at 390 shows the name, briefing, difficulty and Play on the first screen. In play the HUD, flare canister marker and pickup marker are visible |
 
 Findings:
 
-- **MEDIUM (fixed):** the export had no title, description, favicon, `og:title` or `og:image`
-  (`dist/index.html`). Added by the stamp step above. The `og:image` is an inline SVG `data:` URI.
-  Most link-preview crawlers will not fetch it, so unfurled cards may show no image (a known
-  limitation).
-- **LOW (platform, not fixed):** the kit uses tracked uppercase labels and more than six type sizes
-  (`src/platform/shell.css`). Read-only.
+- **HIGH (fixed):** with three difficulty choices, the kit's segmented control clipped "Hard" at
+  390 wide (seen in the 390 screenshot). Fixed by the shorter labels Normal / Easy / Hard
+  (`src/game/index.ts`, `gameDefinition.options`). The option ids are unchanged. The re-rendered
+  390 screenshot shows all three.
+- **MEDIUM (fixed, carried from stage 1):** share metadata is stamped into `dist/index.html`.
+- **LOW (platform, not fixed):** the kit's tracked uppercase labels and type sizes
+  (`src/platform/shell.css`) are read-only.
 
 ### Completion
 
-**Incomplete for rendered verification.** The game, build, typecheck and logic simulation are
-done and pass. The browser play test, the design probe and the 390-wide first-screen confirmation
-could not run on this machine (no browser could start), so they are unperformed, not passed.
+Stage 2 is implemented and builds. Typecheck, build, logic simulation and the browser interaction
+test passed. The design probe could not finish its screenshot on this machine's software renderer.
+Run length for human play is estimated from the simulation, not measured.
 
 ## Rules for building on this template
 

@@ -5,6 +5,14 @@
 // skylights give way underfoot, and a rival courier races you to every pickup.
 // Each delivery tightens the patrols.
 //
+// Two systems sit on top of that core. Flares (flares.ts) are a resource: thrown,
+// they pull drone searchlights off the courier, dazzle the rival, and lured
+// drones stun the rival if she runs through their beam. Flow (flow.ts) is the
+// risk-for-reward chain: vaults, gap jumps, zip-lines, close calls with a beam
+// and getting off cracked glass build it; it multiplies score, adds speed, slows
+// drone lock-on and buys curfew time at each drop. The sixth parcel is hot: the
+// drones are sent to hunt the courier until it is delivered.
+//
 // This file is the rules of the run and the courier's movement. The city is in
 // world.ts, the drones in drones.ts, the rival in rival.ts, the courier's body
 // in courier.ts, the parcel and drop markers in marks.ts, sound in audio.ts.
@@ -18,6 +26,8 @@ import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platf
 import { createSound } from './audio';
 import { buildCourier } from './courier';
 import { Drones, type DroneEvents, type Patrol } from './drones';
+import { Flares, type FlareEvents } from './flares';
+import { Flow } from './flow';
 import { buildBeacon, buildParcel } from './marks';
 import { clearOverlay, drawOverlay, type Marker } from './overlay';
 import { Particles } from './particles';
@@ -35,14 +45,33 @@ const STEP = 0.45;
 const MANTLE = 2.75;
 const ZIP_MAX = 17;
 const SHOVE_COOLDOWN = 3.5;
+const MAX_FLARES = 3;
 
 type Mode = 'run' | 'vault' | 'zip';
 type Phase = 'pickup' | 'carry';
 
-interface Tuning { curfew: number; perDelivery: number; zap: number; fall: number; rival: number; rivalStep: number; drones: number; mult: number }
-const TUNING: Record<'standard' | 'hard', Tuning> = {
-  standard: { curfew: 110, perDelivery: 42, zap: 0.2, fall: 0.25, rival: 5.0, rivalStep: 0.3, drones: 3, mult: 1 },
-  hard: { curfew: 95, perDelivery: 36, zap: 0.26, fall: 0.34, rival: 5.6, rivalStep: 0.36, drones: 4, mult: 1.4 },
+interface Tuning {
+  curfew: number; perDelivery: number; zap: number; fall: number; rival: number; rivalStep: number; drones: number; mult: number;
+  /** Flares in the bag at the start. */
+  flares: number;
+  /** Seconds between hunt orders while the last parcel is carried. */
+  hunt: number;
+  /** Seconds the rival waits before the first race. */
+  rivalDelay: number;
+  /** Drone lock-on and aim time, times this. */
+  slow: number;
+}
+const TUNING: Record<'relaxed' | 'standard' | 'hard', Tuning> = {
+  relaxed: { curfew: 130, perDelivery: 44, zap: 0.14, fall: 0.18, rival: 3.6, rivalStep: 0.18, drones: 2, mult: 0.8, flares: 3, hunt: 13, rivalDelay: 12, slow: 1.3 },
+  standard: { curfew: 105, perDelivery: 34, zap: 0.2, fall: 0.25, rival: 4.2, rivalStep: 0.24, drones: 3, mult: 1, flares: 2, hunt: 9, rivalDelay: 8, slow: 1 },
+  hard: { curfew: 90, perDelivery: 28, zap: 0.26, fall: 0.34, rival: 4.7, rivalStep: 0.3, drones: 4, mult: 1.4, flares: 1, hunt: 6.5, rivalDelay: 5, slow: 0.85 },
+};
+
+interface Words { sprint: string; flare: string; shove: string }
+const WORDS: Record<'keyboard' | 'touch' | 'gamepad', Words> = {
+  keyboard: { sprint: 'Hold Shift', flare: 'G or right click', shove: 'F or click' },
+  touch: { sprint: 'Hold Sprint', flare: 'Tap Flare', shove: 'Tap Shove' },
+  gamepad: { sprint: 'Hold B', flare: 'Left trigger', shove: 'Right trigger' },
 };
 
 const clock = (seconds: number): string => {
@@ -71,6 +100,8 @@ function setup(kit: Kit): Game {
   scene.add(parcel.group);
   const beacon = buildBeacon();
   scene.add(beacon.group);
+  const flareKit = new Flares(scene, city);
+  const flow = new Flow();
 
   // ---- run state ------------------------------------------------------------------
   const pos = new THREE.Vector3();
@@ -120,6 +151,9 @@ function setup(kit: Kit): Game {
   let pickRoof: Roof = city.roofs[0];
   let dropRoof: Roof = city.roofs[0];
   let rivalDrop: Roof | null = null;
+  /** The drop of the parcel she snatched from the courier, while it can still be taken back. */
+  let snatched: Roof | null = null;
+  let retaken = 0;
   let over = false;
   let started = false;
   let sirenWarned = false;
@@ -128,18 +162,61 @@ function setup(kit: Kit): Game {
   let glassUnder: Glass | null = null;
   let crackStage = 0;
   let level = 0;
+  let baseDetect = 0.95;
+  let flares = 2;
+  let thrown = 0;
+  let lured = 0;
+  let dazzles = 0;
+  let hot = false;
+  let huntTimer = 0;
+  let groundRoof = -1;
+  let lastGlass: Glass | null = null;
+  let sprintUsed = false;
+  let words: Words = WORDS.keyboard;
+  const told = new Set<string>();
+  const cacheSpots: Array<{ x: number; y: number; z: number }> = [];
   const patrol: Patrol = { count: 3, speed: 4, radius: 3, detect: 0.9, chase: 6, aim: 1.1 };
 
   const setPatrol = () => {
-    patrol.count = tune.drones + level;
+    // The first job is a lesson: one drone fewer while the courier learns the roofs.
+    patrol.count = Math.max(1, tune.drones + level - (level === 0 ? 1 : 0));
     patrol.speed = 4 + level * 0.55;
-    patrol.radius = 3 + level * 0.28;
-    patrol.detect = Math.max(0.45, 0.95 - level * 0.08);
+    patrol.radius = 3 + level * 0.28 + (hot ? 0.6 : 0);
+    baseDetect = Math.max(0.45, 0.95 - level * 0.08) * tune.slow;
+    patrol.detect = baseDetect;
     patrol.chase = 6 + level * 0.35;
-    patrol.aim = Math.max(0.7, 1.15 - level * 0.07);
-    rival.speed = tune.rival + level * tune.rivalStep;
+    patrol.aim = Math.max(0.7, 1.15 - level * 0.07) * tune.slow;
+    rival.speed = tune.rival + level * tune.rivalStep + (hot ? 0.8 : 0);
   };
 
+  /** A hint, shown once per run. */
+  const tell = (id: string, text: string, seconds: number) => {
+    if (told.has(id)) return;
+    told.add(id);
+    kit.hud.say(text, seconds);
+  };
+
+  const gainFlow = (amount: number, text: string) => {
+    flow.add(amount, text, pos.x, pos.y + 2.1, pos.z);
+    sound.play('flow');
+    for (let i = 0; i < 18; i += 1) {
+      const a = (i / 18) * Math.PI * 2;
+      particles.emit({ x: pos.x, y: pos.y + 0.3, z: pos.z, vx: Math.cos(a) * 4, vy: 0.6, vz: Math.sin(a) * 4, life: 0.45, size: 0.12, r: 0.5, g: 2.2, b: 2.6, drag: 3 });
+    }
+    tell('flow', `Flow x${flow.mult.toFixed(1)}. Vaults, gap jumps, zip-lines and close calls build it: more score, more speed, more time at each drop.`, 5);
+  };
+
+  const results = () => [
+    { label: 'Time', value: clock(time) },
+    { label: 'Parcels delivered', value: `${delivered} of ${PARCELS}` },
+    { label: 'Lost to the rival', value: retaken > 0 ? `${stolen}, ${retaken} taken back` : String(stolen) },
+    { label: 'Stuns and falls', value: `${zaps} and ${falls}` },
+    { label: 'Flares thrown', value: `${thrown}, ${lured} drones lured` },
+    { label: 'Peak flow', value: `x${(1 + flow.peak * 2).toFixed(1)}` },
+  ];
+
+  /** Which of the four blocks the avenues cut the city into. */
+  const quarter = (r: Roof) => (r.x > -2 ? 1 : 0) + (r.z > -2 ? 2 : 0);
   const roofDistance = (a: Roof, x: number, z: number) => Math.hypot(a.x - x, a.z - z);
   const pickRoofFar = (fromX: number, fromZ: number, min: number, max: number, avoid: Roof | null): Roof => {
     const roofs = city.roofs;
@@ -154,8 +231,21 @@ function setup(kit: Kit): Game {
 
   const postJob = () => {
     phase = 'pickup';
-    pickRoof = pickRoofFar(pos.x, pos.z, 26, 64, null);
-    dropRoof = pickRoofFar(pickRoof.x, pickRoof.z, 34, 90, pickRoof);
+    // The first job is short and close; later ones stretch across the city.
+    const first = delivered === 0 && stolen === 0;
+    pickRoof = first ? pickRoofFar(pos.x, pos.z, 14, 30, city.roofs[lastRoof]) : pickRoofFar(pos.x, pos.z, 30, 70, null);
+    // A fair race: the courier starts nearer the pickup than the rival does, but not by much.
+    for (let tries = 0; !first && !rival.carrying && tries < 40; tries += 1) {
+      const mine = roofDistance(pickRoof, pos.x, pos.z);
+      const hers = roofDistance(pickRoof, rival.pos.x, rival.pos.z);
+      if (hers > mine * 0.95 && quarter(pickRoof) === quarter(city.roofs[lastRoof])) break;
+      pickRoof = pickRoofFar(pos.x, pos.z, 30, 70, null);
+    }
+    dropRoof = first ? pickRoofFar(pickRoof.x, pickRoof.z, 28, 55, pickRoof) : pickRoofFar(pickRoof.x, pickRoof.z, 45, 100, pickRoof);
+    // From the second job on, the drop is across an avenue: a zip-line, or the long way round.
+    for (let tries = 0; !first && tries < 30 && quarter(dropRoof) === quarter(pickRoof); tries += 1) dropRoof = pickRoofFar(pickRoof.x, pickRoof.z, 40, 100, pickRoof);
+    // The hot parcel goes the furthest: the last run is the longest.
+    if (delivered === PARCELS - 1) dropRoof = pickRoofFar(pickRoof.x, pickRoof.z, 70, 160, pickRoof);
     parcel.group.visible = true;
     parcel.place(pickRoof.siteX, pickRoof.top, pickRoof.siteZ);
     beacon.group.visible = false;
@@ -207,12 +297,28 @@ function setup(kit: Kit): Game {
   };
 
   const droneEvents: DroneEvents = {
-    spotted() { sound.play('spotted'); kit.hud.say('Spotted. Break the beam: sprint out or drop off the edge.', 2.5); },
+    spotted() {
+      sound.play('spotted');
+      flow.lose(0.2);
+      kit.hud.say(`Spotted. Break the beam: sprint out, drop off the edge or throw a flare (${words.flare}).`, 2.5);
+    },
+    slipped() { if (!over) gainFlow(0.15, 'Close call'); },
+    zapRival(fx, fy, fz) {
+      if (over) return;
+      rival.stagger = Math.max(rival.stagger, 3);
+      dazzles += 1;
+      sound.play('dazzle');
+      particles.burst(rival.pos.x, rival.pos.y + 1.1, rival.pos.z, 40, 5, 0.6, 0.16, 2.4, 0.5, 2.2);
+      particles.burst((fx + rival.pos.x) / 2, (fy + rival.pos.y) / 2, (fz + rival.pos.z) / 2, 12, 2, 0.3, 0.1, 0.6, 1.6, 2.4);
+      gainFlow(0.25, 'Drone on her');
+      kit.hud.say('A lured drone stunned the rival.', 2.5);
+    },
     lost() { sound.play('lost'); },
     zap(fx, _fy, fz) {
       if (invulnerable > 0 || over) return;
       zaps += 1;
       hit(tune.zap);
+      flow.lose(0.5);
       stamina = Math.max(0, stamina - 0.35);
       const d = Math.hypot(pos.x - fx, pos.z - fz) || 1;
       vel.x += ((pos.x - fx) / d) * 3;
@@ -224,21 +330,26 @@ function setup(kit: Kit): Game {
 
   const steal = (fromPlayer: boolean) => {
     stolen += 1;
+    hot = false;
+    setPatrol();
     rival.carrying = true;
     rival.stagger = 0.4;
     rivalDrop = pickRoofFar(rival.pos.x, rival.pos.z, 30, 80, null);
+    snatched = fromPlayer ? dropRoof : null;
     sound.play('steal');
     particles.burst(rival.pos.x, rival.pos.y + 1, rival.pos.z, 30, 4, 0.7, 0.2, 2.4, 0.4, 1.4);
-    kit.hud.say(fromPlayer ? 'She snatched your parcel. A new job is posted.' : 'The rival got there first. A new job is posted.', 4);
+    kit.hud.say(fromPlayer ? `She snatched your parcel. Catch her and shove (${words.shove}) to take it back, or take the new job.` : 'The rival got there first. A new job is posted.', 4);
     postJob();
   };
 
   const deliver = () => {
     delivered += 1;
-    const bonus = Math.round((500 + Math.min(60, curfew) * 5 + health * 150) * tune.mult);
+    const bonus = Math.round((500 + Math.min(60, curfew) * 5 + health * 150) * tune.mult * flow.mult);
     score += bonus;
-    curfew += tune.perDelivery;
+    const extra = Math.round(flow.value * 12);
+    curfew += tune.perDelivery + extra;
     health = Math.min(1, health + 0.2);
+    flares = Math.min(MAX_FLARES, flares + 1);
     sound.play('deliver');
     particles.burst(dropRoof.siteX, dropRoof.top + 1.5, dropRoof.siteZ, 80, 7, 1.4, 0.2, 0.6, 2.4, 1.0, 1.2);
     if (delivered >= PARCELS) {
@@ -250,20 +361,18 @@ function setup(kit: Kit): Game {
         won: true,
         title: 'All six delivered',
         reason: `Every parcel reached its door with ${clock(curfew)} of curfew to spare.`,
-        results: [
-          { label: 'Time', value: clock(time) },
-          { label: 'Parcels delivered', value: `${delivered} of ${PARCELS}` },
-          { label: 'Lost to the rival', value: String(stolen) },
-          { label: 'Drone stuns taken', value: String(zaps) },
-          { label: 'Falls', value: String(falls) },
-        ],
+        results: results(),
       });
       return;
     }
     level += 1;
+    hot = false;
     setPatrol();
     drones.ensure(patrol.count, pos.x, pos.z);
-    kit.hud.say(`Delivered. ${PARCELS - delivered} to go, curfew pushed back. The patrols are tightening.`, 4);
+    const left = PARCELS - delivered;
+    kit.hud.say(left === 1
+      ? `Delivered, +${tune.perDelivery + extra}s and a flare. One parcel left, and the whole patrol is up.`
+      : `Delivered, +${tune.perDelivery + extra}s and a flare. ${left} to go. The patrols are tightening.`, 4);
     postJob();
   };
 
@@ -275,13 +384,7 @@ function setup(kit: Kit): Game {
       won: false,
       title,
       reason,
-      results: [
-        { label: 'Time', value: clock(time) },
-        { label: 'Parcels delivered', value: `${delivered} of ${PARCELS}` },
-        { label: 'Lost to the rival', value: String(stolen) },
-        { label: 'Drone stuns taken', value: String(zaps) },
-        { label: 'Falls', value: String(falls) },
-      ],
+      results: results(),
     });
   };
 
@@ -324,6 +427,26 @@ function setup(kit: Kit): Game {
     particles.update(dt, viewSize.y, camera.fov);
   };
 
+  const flareEvents: FlareEvents = {
+    landed(x, _y, z) {
+      sound.play('ignite');
+      const n = drones.decoy(x, z, 6.5, 24);
+      lured += n;
+      if (n > 0) sound.play('lure');
+      const near = Math.hypot(rival.pos.x - x, rival.pos.z - z) < 4.5;
+      if (near) {
+        rival.stagger = Math.max(rival.stagger, 3.5);
+        dazzles += 1;
+        sound.play('dazzle');
+        particles.burst(rival.pos.x, rival.pos.y + 1.4, rival.pos.z, 30, 4, 0.5, 0.14, 2.6, 2.2, 2.6);
+        gainFlow(0.2, 'Dazzled');
+      }
+      if (near) kit.hud.say(n > 0 ? 'Flare in her eyes, and the drones are on it.' : 'Flare in her eyes. The rival is dazzled.', 2.5);
+      else if (n > 0) kit.hud.say(`${n === 1 ? 'A drone swings' : `${n} drones swing`} onto the flare. Go.`, 2.5);
+      else kit.hud.say('The flare burns, but no drone is close enough to see it.', 2.5);
+    },
+  };
+
   const useWord = (input: InputState) => (input.device === 'touch' ? 'Tap Zip' : input.device === 'gamepad' ? 'Press X' : 'Press E');
 
   const game: Game = {
@@ -331,8 +454,9 @@ function setup(kit: Kit): Game {
     camera,
     render,
     start(options: RunOptions) {
-      tune = options.difficulty === 'hard' ? TUNING.hard : TUNING.standard;
+      tune = options.difficulty === 'hard' ? TUNING.hard : options.difficulty === 'relaxed' ? TUNING.relaxed : TUNING.standard;
       level = 0;
+      hot = false;
       setPatrol();
       city.reset();
       const start = city.roofs[city.startRoof];
@@ -344,7 +468,11 @@ function setup(kit: Kit): Game {
       stamina = 1; sprinting = false; health = 1; invulnerable = 0; hurt = 0; blackout = 0; shake = 0;
       curfew = tune.curfew; time = 0; score = 0; progress = 0; delivered = 0; stolen = 0; shoves = 0; zaps = 0; falls = 0;
       shoveCool = 0; over = false; started = true; sirenWarned = false; lastTick = 0; zipHint = -1; glassUnder = null; crackStage = 0;
-      rivalDrop = null;
+      rivalDrop = null; snatched = null; retaken = 0;
+      flares = tune.flares; thrown = 0; lured = 0; dazzles = 0; huntTimer = 0; groundRoof = city.startRoof; lastGlass = null; sprintUsed = false;
+      told.clear();
+      flow.reset();
+      flareKit.reset(pos.x, pos.z, start);
       drones.clear();
       drones.ensure(patrol.count, pos.x, pos.z);
       particles.clear();
@@ -352,13 +480,14 @@ function setup(kit: Kit): Game {
       // The rival starts about as far from the first parcel as you are.
       const rStart = pickRoofFar(pickRoof.x, pickRoof.z, 30, 60, start);
       rival.place(rStart.siteX, rStart.siteZ);
-      rival.stagger = 3;
+      rival.stagger = tune.rivalDelay;
       placeCamera(0, true);
       const best = Number(kit.store.get('best')) || 0;
-      kit.hud.say(`Six parcels before the curfew siren. Follow the amber light to the first pickup.${best > 0 ? ` Best: ${best}.` : ''}`, 6);
+      kit.hud.say(`Six parcels before the curfew siren. Follow the amber marker to the first pickup.${best > 0 ? ` Best: ${best}.` : ''}`, 5);
     },
     update(dt: number, input: InputState) {
       time += dt;
+      words = WORDS[input.device];
       curfew -= dt;
       invulnerable = Math.max(0, invulnerable - dt);
       hurt = Math.max(0, hurt - dt * 2);
@@ -380,6 +509,10 @@ function setup(kit: Kit): Game {
       if (sprinting) stamina = Math.max(0, stamina - dt * 0.24);
       else stamina = Math.min(1, stamina + dt * (grounded ? 0.2 : 0.08));
       if (sprinting && !wasSprinting && grounded) sound.play('sprint');
+      if (sprinting) sprintUsed = true;
+      if (!sprintUsed && time > 3 && want > 0.5 && grounded) tell('sprint', `${words.sprint} to sprint. Stamina refills when you ease off.`, 4);
+      // Flow makes the courier harder to pin down.
+      patrol.detect = baseDetect * (1 + flow.value * 0.6);
 
       // ---- the zip-lines ----
       let nearZip = -1;
@@ -397,6 +530,7 @@ function setup(kit: Kit): Game {
           zipV = Math.max(5, Math.hypot(vel.x, vel.z));
           sound.play('zip');
           glassUnder = null;
+          gainFlow(0.12, 'Zip-line');
         }
       }
 
@@ -430,7 +564,7 @@ function setup(kit: Kit): Game {
         }
       } else {
         // ---- running, jumping, falling ----
-        const top = sprinting ? SPRINT : RUN;
+        const top = (sprinting ? SPRINT : RUN) * (1 + flow.speed);
         const control = grounded ? 12 : 3.2;
         const k = Math.min(1, dt * control);
         vel.x += (wantX * want * top - vel.x) * k;
@@ -463,7 +597,8 @@ function setup(kit: Kit): Game {
             vaultTo.z = Math.max(ledge.minZ + 0.1, Math.min(ledge.maxZ - 0.1, vaultTo.z));
             vel.y = 0;
             sound.play('vault');
-            score += 5;
+            score += Math.round(5 * flow.mult);
+            gainFlow(0.08, 'Vault');
           }
         }
         if (mode === 'run') {
@@ -474,6 +609,8 @@ function setup(kit: Kit): Game {
               sound.play('land');
               if (airTime > 0.7) shake = Math.max(shake, 0.12);
               particles.burst(pos.x, g + 0.1, pos.z, 10, 2.5, 0.35, 0.08, 0.5, 0.6, 0.8);
+              // Landing on another roof than the one you left is a gap jump.
+              if (airTime > 0.4 && support && support.roof >= 0 && groundRoof >= 0 && support.roof !== groundRoof) gainFlow(0.14, 'Gap jump');
             }
             pos.y = g;
             vel.y = 0;
@@ -488,6 +625,7 @@ function setup(kit: Kit): Game {
             airTime = 0;
             lastGroundY = pos.y;
             if (support && support.roof >= 0 && support.glass < 0) lastRoof = support.roof;
+            if (support && support.roof >= 0) groundRoof = support.roof;
             glassUnder = support && support.glass >= 0 ? city.glass[support.glass] : null;
           } else {
             airTime += dt;
@@ -512,12 +650,17 @@ function setup(kit: Kit): Game {
       } else {
         crackStage = 0;
       }
+      if (glassUnder) tell('glass', 'Wet glass cracks underfoot. Keep moving or it gives way.', 3);
+      // Off cracked glass before it went: a close call.
+      if (lastGlass && lastGlass !== glassUnder && lastGlass.broken === 0 && lastGlass.crack > 0.5) gainFlow(0.2, 'Off the glass');
+      lastGlass = glassUnder;
 
       // ---- falls ----
       if (mode === 'run' && !grounded && (pos.y < lastGroundY - 5.5 || pos.y < 2)) {
         falls += 1;
         sound.play('fall');
         hit(tune.fall);
+        flow.lose(1);
         blackout = 1;
         kit.hud.say(phase === 'carry' ? 'A long drop. You kept the parcel, but it cost you.' : 'A long drop. Back to the last solid roof.', 3);
         respawn();
@@ -543,10 +686,24 @@ function setup(kit: Kit): Game {
           parcel.group.visible = false;
           beacon.group.visible = true;
           beacon.place(dropRoof.siteX, dropRoof.top, dropRoof.siteZ);
-          score += Math.round(100 * tune.mult);
+          score += Math.round(100 * tune.mult * flow.mult);
           sound.play('pickup');
           particles.burst(pos.x, pos.y + 1, pos.z, 40, 4, 0.8, 0.15, 2.4, 1.3, 0.3, 1);
-          kit.hud.say('Parcel in the bag. Get it to the green beacon, and keep it from the rival.', 4);
+          if (delivered === PARCELS - 1) {
+            // The peak: the last parcel is hot, and the patrol is sent after it.
+            hot = true;
+            huntTimer = 2.5;
+            setPatrol();
+            drones.ensure(patrol.count + 2, pos.x, pos.z);
+            city.flash = 1;
+            shake = Math.max(shake, 0.25);
+            sound.play('siren');
+            kit.hud.say(`The last parcel is hot. Drones will hunt you to the beacon: a flare (${words.flare}) breaks their lock.`, 5);
+          } else if (delivered === 0) {
+            kit.hud.say('Parcel in the bag. Get it to the green beacon, and keep it from the rival.', 4);
+          } else {
+            kit.hud.say('Parcel in the bag. Green beacon, and watch for the rival.', 3);
+          }
         }
       } else if (Math.hypot(pos.x - dropRoof.siteX, pos.z - dropRoof.siteZ) < 2.4 && Math.abs(pos.y - dropRoof.top) < 2 && mode !== 'zip') {
         deliver();
@@ -558,8 +715,9 @@ function setup(kit: Kit): Game {
       let rivalTz = pickRoof.siteZ;
       if (rival.carrying && rivalDrop) { rivalTx = rivalDrop.siteX; rivalTz = rivalDrop.siteZ; }
       else if (phase === 'carry') { rivalTx = pos.x; rivalTz = pos.z; }
-      const left = rival.update(dt, rivalTx, rivalTz, true);
-      if (rival.carrying && left < 1) { rival.carrying = false; rivalDrop = null; rival.stagger = 1; }
+      // Chasing a courier who carries a parcel she runs a little slower than in a race to a pickup.
+      const left = rival.update(dt, rivalTx, rivalTz, true, rival.carrying ? 0.8 : phase === 'carry' ? 0.88 : 1);
+      if (rival.carrying && left < 1) { rival.carrying = false; rivalDrop = null; snatched = null; rival.stagger = 1; }
       else if (!rival.carrying && phase === 'pickup' && left < 1 && Math.abs(rival.pos.y - pickRoof.top) < 2.5) steal(false);
       else if (!rival.carrying && phase === 'carry' && rival.stagger <= 0 && Math.hypot(rival.pos.x - pos.x, rival.pos.z - pos.z) < 1.0 && Math.abs(rival.pos.y - pos.y) < 1.5 && invulnerable <= 0 && mode !== 'zip') steal(true);
       const rivalNear = Math.hypot(rival.pos.x - pos.x, rival.pos.z - pos.z, rival.pos.y - pos.y);
@@ -570,14 +728,33 @@ function setup(kit: Kit): Game {
           if (rivalNear < 2.6) {
             rival.stagger = 2.8;
             shoves += 1;
-            score += Math.round(60 * tune.mult);
-            sound.play('vault');
-            sound.play('steal');
+            score += Math.round(60 * tune.mult * flow.mult);
+            sound.play('shove');
             shake = Math.max(shake, 0.15);
             const d = rivalNear || 1;
             rival.pos.x += ((rival.pos.x - pos.x) / d) * 1.2;
             rival.pos.z += ((rival.pos.z - pos.z) / d) * 1.2;
-            kit.hud.say('Shoved her off balance.', 1.5);
+            particles.burst(rival.pos.x, rival.pos.y + 1.1, rival.pos.z, 24, 3.5, 0.4, 0.14, 2.6, 0.5, 1.8);
+            if (rival.carrying && snatched && phase === 'pickup') {
+              // Taken back: the snatched parcel is the courier's again, bound for its own drop.
+              dropRoof = snatched;
+              snatched = null;
+              rival.carrying = false;
+              rivalDrop = null;
+              rival.stagger = 3.5;
+              retaken += 1;
+              phase = 'carry';
+              parcel.group.visible = false;
+              beacon.group.visible = true;
+              beacon.place(dropRoof.siteX, dropRoof.top, dropRoof.siteZ);
+              sound.play('pickup');
+              particles.burst(pos.x, pos.y + 1, pos.z, 40, 4, 0.8, 0.15, 2.4, 1.3, 0.3, 1);
+              gainFlow(0.3, 'Taken back');
+              kit.hud.say('Taken back! Back to the green beacon.', 2.5);
+            } else {
+              gainFlow(0.1, 'Shove');
+              kit.hud.say('Shoved her off balance.', 1.5);
+            }
           } else {
             sound.play('jump');
           }
@@ -586,8 +763,48 @@ function setup(kit: Kit): Game {
         }
       }
 
+      if (phase === 'carry' && rivalNear < 9 && !rival.carrying) tell('rival', `The rival is closing in. ${words.shove} shoves her; a flare at her feet dazzles her.`, 4);
+
+      // ---- flares ----
+      if (input.pressed('secondary')) {
+        if (flares > 0) {
+          flares -= 1;
+          thrown += 1;
+          flareKit.throw(pos.x, pos.y, pos.z, -Math.sin(yaw), -Math.cos(yaw), vel.x, vel.z);
+          sound.play('flare');
+          particles.burst(pos.x - Math.sin(yaw) * 0.6, pos.y + 1.5, pos.z - Math.cos(yaw) * 0.6, 14, 2.5, 0.3, 0.1, 2.6, 0.8, 0.3);
+        } else {
+          sound.play('empty');
+          kit.hud.say('Out of flares. Red canisters on the roofs hold more, and every delivery pays one.', 2.5);
+        }
+      }
+      if (mode !== 'zip' && flareKit.collect(pos.x, pos.y, pos.z)) {
+        sound.play('cache');
+        particles.burst(pos.x, pos.y + 0.8, pos.z, 36, 3.5, 0.6, 0.14, 2.6, 0.6, 0.3, 1);
+        if (flares < MAX_FLARES) flares += 1; else score += Math.round(50 * flow.mult);
+        if (!told.has('cache')) tell('cache', `A flare. ${words.flare} throws it where you look: drones chase the light, and it dazzles the rival.`, 5);
+        else kit.hud.say(flares < MAX_FLARES ? 'Flare picked up.' : 'Bag full of flares: bonus points.', 1.5);
+      }
+      flareKit.update(dt, worldTime, pos.x, pos.z, particles, flareEvents);
+
+      // ---- the hot parcel: hunt orders ----
+      if (hot && phase === 'carry') {
+        huntTimer -= dt;
+        if (huntTimer <= 0) {
+          huntTimer = tune.hunt;
+          if (drones.hunt(pos.x, pos.z, 8)) { sound.play('hunt'); kit.hud.say('A drone is hunting you. Break line with a flare or a zip-line.', 2.5); }
+        }
+      }
+
       // ---- drones ----
-      drones.update(dt, worldTime, pos, patrol, mode === 'zip', droneEvents);
+      drones.update(dt, worldTime, pos, patrol, mode === 'zip', droneEvents, rival.pos);
+      if (drones.threat > 0.12) tell('beam', `Searchlight! Get out of the pool before it turns red, or throw a flare (${words.flare}).`, 4);
+
+      // ---- flow ----
+      flow.update(dt, hspeed > 2 || mode !== 'run');
+      if (flow.value > 0.55 && hspeed > 3 && Math.random() < dt * 40 * flow.value) {
+        particles.emit({ x: pos.x + (Math.random() - 0.5) * 0.4, y: pos.y + 0.2 + Math.random() * 1.2, z: pos.z + (Math.random() - 0.5) * 0.4, vx: -vel.x * 0.15, vy: 0.2, vz: -vel.z * 0.15, life: 0.5, size: 0.09, r: 0.4, g: 2, b: 2.6, drag: 2 });
+      }
 
       // ---- curfew ----
       if (curfew <= 20 && !sirenWarned) { sirenWarned = true; sound.play('siren'); kit.hud.say('Twenty seconds to curfew!', 3); }
@@ -611,26 +828,33 @@ function setup(kit: Kit): Game {
         drone: Math.max(0, 1 - drones.nearest / 22),
         threat: drones.threat,
         zip: mode === 'zip' ? zipV / ZIP_MAX : 0,
-        tension: Math.min(1, level / 5 * 0.7 + (curfew < 30 ? 0.3 : 0) + drones.threat * 0.3),
+        tension: hot ? 1 : Math.min(1, level / 5 * 0.7 + (curfew < 30 ? 0.3 : 0) + drones.threat * 0.3),
         speed: Math.min(1, hspeed / SPRINT),
       });
 
       // ---- HUD ----
       const hud = kit.hud;
-      hud.objective(phase === 'pickup' ? `Pick up parcel ${delivered + 1} of ${PARCELS}: follow the amber light` : `Deliver parcel ${delivered + 1} of ${PARCELS} to the green beacon`);
+      hud.objective(phase === 'pickup'
+        ? `Pick up parcel ${delivered + 1} of ${PARCELS} at the amber marker`
+        : hot ? 'Last parcel: reach the green beacon. You are hunted.' : `Deliver parcel ${delivered + 1} of ${PARCELS} to the green beacon`);
       hud.meter('health', 'Vitals', health);
       hud.meter('stamina', 'Stamina', stamina);
+      hud.meter('flow', `Flow x${flow.mult.toFixed(1)}`, flow.value);
       hud.meter('alert', 'Detection', drones.threat > 0.02 ? drones.threat : null);
       hud.counter('curfew', 'Curfew', clock(curfew));
       hud.counter('parcels', 'Parcels', `${delivered} / ${PARCELS}`);
+      hud.counter('flares', 'Flares', `${flares} / ${MAX_FLARES}`);
       hud.counter('score', 'Score', String(score));
       const markers: Marker[] = [];
       if (phase === 'pickup') markers.push({ x: pickRoof.siteX, y: pickRoof.top + 2.2, z: pickRoof.siteZ, color: 'rgba(255, 166, 64, 0.95)', urgent: true });
       else markers.push({ x: dropRoof.siteX, y: dropRoof.top + 2.8, z: dropRoof.siteZ, color: 'rgba(93, 255, 143, 0.95)', urgent: true });
-      markers.push({ x: rival.pos.x, y: rival.pos.y + 2.2, z: rival.pos.z, color: 'rgba(255, 63, 164, 0.9)' });
+      markers.push({ x: rival.pos.x, y: rival.pos.y + 2.2, z: rival.pos.z, color: 'rgba(255, 63, 164, 0.9)', urgent: snatched !== null });
+      cacheSpots.length = 0;
+      if (flares < MAX_FLARES) flareKit.cachesNear(pos.x, pos.z, 34, cacheSpots);
+      for (const c of cacheSpots) markers.push({ x: c.x, y: c.y + 1.4, z: c.z, color: 'rgba(255, 96, 70, 0.9)' });
       if (nearZip >= 0) markers.push({ x: city.zips[nearZip].a.x, y: city.zips[nearZip].a.y + 0.6, z: city.zips[nearZip].a.z, color: 'rgba(70, 224, 255, 0.95)' });
       const crackRing = glassUnder ? { x: pos.x, y: pos.y + 2.2, z: pos.z, progress: glassUnder.crack } : null;
-      drawOverlay(hud.canvas, hud.layout(), { camera, markers, playerX: pos.x, playerZ: pos.z, health: Math.min(health, 1 - blackout * 0.6), hurt: Math.max(hurt, blackout), channel: crackRing, reducedMotion: kit.reducedMotion, time: worldTime });
+      drawOverlay(hud.canvas, hud.layout(), { camera, markers, playerX: pos.x, playerZ: pos.z, health: Math.min(health, 1 - blackout * 0.6), hurt: Math.max(hurt, blackout), channel: crackRing, reducedMotion: kit.reducedMotion, time: worldTime, pops: flow.pops, glow: { flow: flow.value, hunted: drones.hunting > 0 ? 1 : 0 } });
     },
     idle(dt: number) {
       if (!over) yaw += dt * (started ? 0.1 : 0.06);
@@ -641,6 +865,7 @@ function setup(kit: Kit): Game {
       courier.group.visible = true;
       drones.update(dt, worldTime, pos, patrol, true, null);
       rival.update(dt, rival.pos.x, rival.pos.z, false);
+      flareKit.update(dt, worldTime, pos.x, pos.z, particles, null);
       animate(dt);
       sound.update(dt, { drone: Math.max(0, 1 - drones.nearest / 22), threat: 0, zip: 0, tension: 0.1, speed: 0 });
       clearOverlay(kit.hud.canvas);
@@ -661,6 +886,14 @@ function setup(kit: Kit): Game {
           patrolDrones: patrol.count,
           patrolLevel: level,
           curfewSeconds: Math.max(0, Math.ceil(curfew)),
+          flares,
+          maxFlares: MAX_FLARES,
+          flow: Math.round(flow.value * 100) / 100,
+          scoreMultiplier: Math.round(flow.mult * 10) / 10,
+          dronesLured: lured,
+          rivalDazzled: dazzles,
+          parcelsRetaken: retaken,
+          hunted: hot ? 1 : 0,
         },
       };
     },
@@ -686,11 +919,11 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Rooftop',
   tagline: 'Six parcels. One night. No street level.',
-  briefing: 'Rain on the roofs and a curfew at the end of it. Run, vault and zip-line across the city to deliver six parcels before the siren, slip past the drone searchlights, keep off the wet glass and beat the rival courier to every pickup.',
+  briefing: 'Run, vault and zip-line across a rain-soaked city to deliver six parcels before the curfew siren. Slip the drone searchlights, keep off the wet glass and beat the rival courier to every pickup. Flares pull the drones away, and a run of clean moves builds flow for more speed, score and time.',
   theme: { accent: '#46e0ff', ink: '#e8eef8', surface: '#0a0f1c' },
-  actions: { jump: 'Jump', dash: 'Sprint', use: 'Zip', primary: 'Shove' },
+  actions: { jump: 'Jump', dash: 'Sprint', use: 'Zip', primary: 'Shove', secondary: 'Flare' },
   options: [
-    { id: 'difficulty', label: 'Difficulty', choices: [{ id: 'standard', label: 'Standard' }, { id: 'hard', label: 'Hard' }] },
+    { id: 'difficulty', label: 'Difficulty', choices: [{ id: 'standard', label: 'Normal' }, { id: 'relaxed', label: 'Easy' }, { id: 'hard', label: 'Hard' }] },
   ],
   setup,
 };

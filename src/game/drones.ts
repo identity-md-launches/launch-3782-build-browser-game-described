@@ -23,6 +23,10 @@ export interface DroneEvents {
   spotted(): void;
   lost(): void;
   zap(fromX: number, fromY: number, fromZ: number): void;
+  /** A beam nearly had the courier and lost them without locking on. */
+  slipped(): void;
+  /** A drone lured by a flare stunned the rival. */
+  zapRival(fromX: number, fromY: number, fromZ: number): void;
 }
 
 interface Drone {
@@ -44,6 +48,14 @@ interface Drone {
   cool: number;
   active: boolean;
   bolt: number;
+  /** Seconds left circling a flare. */
+  lure: number;
+  lx: number; lz: number;
+  /** Seconds left on a hunt order: a hunting drone does not give up on the courier. */
+  hunt: number;
+  /** Highest detection charge since the beam last emptied, for near misses. */
+  peak: number;
+  rivalCool: number;
 }
 
 const MAX = 10;
@@ -102,7 +114,7 @@ export class Drones {
       const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2), poolMat);
       scene.add(pool);
       scene.add(group);
-      this.list.push({ group, rotors, eye, beam, beamMat, pool, poolMat, x: 0, y: 30, z: 0, tx: 0, tz: 0, sx: 0, sz: 0, sy: 0, sweep: i * 1.3, mode: 'patrol', charge: 0, aim: 0, lost: 0, cool: 0, active: false, bolt: 0 });
+      this.list.push({ group, rotors, eye, beam, beamMat, pool, poolMat, x: 0, y: 30, z: 0, tx: 0, tz: 0, sx: 0, sz: 0, sy: 0, sweep: i * 1.3, mode: 'patrol', charge: 0, aim: 0, lost: 0, cool: 0, active: false, bolt: 0, lure: 0, lx: 0, lz: 0, hunt: 0, peak: 0, rivalCool: 0 });
     }
     const lightCount = kit.quality === 'low' ? 2 : 3;
     for (let i = 0; i < lightCount; i += 1) {
@@ -143,10 +155,44 @@ export class Drones {
       d.x = pick.x; d.z = pick.z; d.y = pick.top + ALT + 6;
       d.tx = d.x; d.tz = d.z;
       d.sx = d.x; d.sz = d.z; d.sy = pick.top;
-      d.mode = 'patrol'; d.charge = 0; d.aim = 0; d.lost = 0; d.cool = 0;
+      d.mode = 'patrol'; d.charge = 0; d.aim = 0; d.lost = 0; d.cool = 0; d.lure = 0; d.hunt = 0; d.peak = 0; d.rivalCool = 0;
       d.group.visible = true; d.beam.visible = true; d.pool.visible = true;
       active += 1;
     }
+  }
+
+  /** A flare burns at (x, z): drones within range swing over to circle it. Returns how many did. */
+  decoy(x: number, z: number, seconds: number, range: number): number {
+    let count = 0;
+    for (const d of this.list) {
+      if (!d.active) continue;
+      if (Math.min(Math.hypot(d.x - x, d.z - z), Math.hypot(d.sx - x, d.sz - z)) > range) continue;
+      d.lure = seconds; d.lx = x; d.lz = z;
+      d.mode = 'patrol'; d.aim = 0; d.charge = 0; d.hunt = 0; d.peak = 0;
+      count += 1;
+    }
+    return count;
+  }
+
+  /** Send the nearest free drone after the courier: it locks on and keeps after them for `seconds`. */
+  hunt(px: number, pz: number, seconds: number): boolean {
+    let best: Drone | null = null;
+    let bestD = Infinity;
+    for (const d of this.list) {
+      if (!d.active || d.mode === 'track' || d.lure > 0) continue;
+      const dist = Math.hypot(d.x - px, d.z - pz);
+      if (dist < bestD) { bestD = dist; best = d; }
+    }
+    if (!best) return false;
+    best.mode = 'track'; best.hunt = seconds; best.aim = 0; best.lost = 0; best.charge = 1; best.peak = 0;
+    return true;
+  }
+
+  /** How many drones are on a hunt order now. */
+  get hunting(): number {
+    let n = 0;
+    for (const d of this.list) if (d.active && d.hunt > 0) n += 1;
+    return n;
   }
 
   private retarget(d: Drone, px: number, pz: number): void {
@@ -159,7 +205,7 @@ export class Drones {
     }
   }
 
-  update(dt: number, time: number, player: THREE.Vector3, patrol: Patrol, hidden: boolean, events: DroneEvents | null): void {
+  update(dt: number, time: number, player: THREE.Vector3, patrol: Patrol, hidden: boolean, events: DroneEvents | null, rival: THREE.Vector3 | null = null): void {
     this.threat = 0;
     this.nearest = 99;
     this.locked = 0;
@@ -169,12 +215,29 @@ export class Drones {
     for (const d of this.list) {
       if (!d.active) continue;
       d.cool = Math.max(0, d.cool - dt);
+      d.rivalCool = Math.max(0, d.rivalCool - dt);
       const dist = Math.hypot(d.sx - player.x, d.sz - player.z);
       const inBeam = events !== null && !hidden && dist < patrol.radius && player.y > d.sy - 2.5 && player.y < d.sy + 4;
       let gx = d.tx;
       let gz = d.tz;
       let speed = patrol.speed;
-      if (d.mode === 'patrol') {
+      if (d.lure > 0) {
+        // Circling a flare: the beam dances over the red light. Still a beam, but a distracted one.
+        d.lure -= dt;
+        d.sweep += dt * 2.2;
+        gx = d.lx + Math.cos(d.sweep) * 2.5;
+        gz = d.lz + Math.sin(d.sweep) * 2.5;
+        speed = patrol.speed * 1.7;
+        d.sx += (d.lx + Math.cos(d.sweep * 1.7) * 1.4 - d.sx) * Math.min(1, dt * 4);
+        d.sz += (d.lz + Math.sin(d.sweep * 1.3) * 1.4 - d.sz) * Math.min(1, dt * 4);
+        if (inBeam) {
+          d.charge += dt / (patrol.detect * 1.6);
+          if (d.charge >= 1 && events) { d.lure = 0; d.mode = 'track'; d.lost = 0; d.aim = 0; events.spotted(); }
+        } else {
+          d.charge = Math.max(0, d.charge - dt * 0.6);
+        }
+        if (d.lure <= 0 && d.mode === 'patrol') { d.lure = 0; this.retarget(d, player.x, player.z); }
+      } else if (d.mode === 'patrol') {
         d.sweep += dt * 0.9;
         const want = 3.2;
         d.sx += (d.x + Math.cos(d.sweep) * want - d.sx) * Math.min(1, dt * 3);
@@ -182,9 +245,12 @@ export class Drones {
         if (Math.hypot(d.tx - d.x, d.tz - d.z) < 2) this.retarget(d, player.x, player.z);
         if (inBeam) {
           d.charge += dt / patrol.detect;
-          if (d.charge >= 1 && events) { d.mode = 'track'; d.lost = 0; d.aim = 0; events.spotted(); }
+          d.peak = Math.max(d.peak, d.charge);
+          if (d.charge >= 1 && events) { d.mode = 'track'; d.lost = 0; d.aim = 0; d.peak = 0; events.spotted(); }
         } else {
           d.charge = Math.max(0, d.charge - dt * 0.6);
+          if (d.charge < 0.05 && d.peak > 0.55 && events) { d.peak = 0; events.slipped(); }
+          if (d.charge <= 0) d.peak = 0;
         }
       } else {
         // Locked: the beam chases the courier, and the drone follows its beam.
@@ -197,6 +263,7 @@ export class Drones {
           d.sz += (ddz / dd) * step;
         }
         gx = d.sx; gz = d.sz; speed = patrol.chase * 1.1;
+        if (d.hunt > 0) { d.hunt = Math.max(0, d.hunt - dt); d.lost = 0; }
         if (inBeam) {
           d.lost = 0;
           if (d.cool <= 0) d.aim += dt / patrol.aim;
@@ -245,8 +312,14 @@ export class Drones {
       d.beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), foot.clone().sub(top).normalize());
       d.pool.position.copy(foot);
       d.pool.scale.setScalar(radius);
+      // A lured drone is jumpy: it stuns anything that runs through its beam, the rival included.
+      if (rival && events && d.lure > 0 && d.rivalCool <= 0 && Math.hypot(d.sx - rival.x, d.sz - rival.z) < radius + 0.4 && Math.abs(rival.y - d.sy) < 3) {
+        d.rivalCool = 3.5;
+        this.fire(d, rival);
+        events.zapRival(d.x, d.y, d.z);
+      }
       const alarm = d.mode === 'track';
-      const col = alarm ? 0xff4a3a : d.charge > 0.05 ? 0xffb347 : 0xfff1c4;
+      const col = alarm ? 0xff4a3a : d.lure > 0 ? 0xc070ff : d.charge > 0.05 ? 0xffb347 : 0xfff1c4;
       d.beamMat.color.setHex(col);
       d.poolMat.color.setHex(col);
       d.eye.color.setHex(col);

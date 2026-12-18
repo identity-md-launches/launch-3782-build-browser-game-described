@@ -39,8 +39,8 @@ export class Rival {
     this.figure.group.position.copy(this.pos);
   }
 
-  /** Run toward (tx, tz). Returns the distance left. */
-  update(dt: number, tx: number, tz: number, active: boolean): number {
+  /** Run toward (tx, tz), at `pace` times her speed. Returns the distance left. */
+  update(dt: number, tx: number, tz: number, active: boolean, pace = 1): number {
     this.time += dt;
     this.stagger = Math.max(0, this.stagger - dt);
     const dx = tx - this.pos.x;
@@ -48,7 +48,7 @@ export class Rival {
     const dist = Math.hypot(dx, dz);
     let step = 0;
     if (active && this.stagger <= 0 && dist > 0.3) {
-      step = Math.min(dist, this.speed * (this.leap > 0 ? 1.15 : 1) * dt);
+      step = Math.min(dist, this.speed * pace * (this.leap > 0 ? 1.15 : 1) * dt);
       this.pos.x += (dx / dist) * step;
       this.pos.z += (dz / dist) * step;
       let turn = Math.atan2(dx, dz) - this.heading;
